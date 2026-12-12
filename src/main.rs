@@ -17,7 +17,7 @@ Kairux
   kairux new                  Interactivo (terminal): pide nombre del
                               proyecto, identificador y plataformas.
   kairux build <plataforma>
-  kairux run <plataforma> [--serial <serial-adb>] [--once]
+  kairux run <plataforma> [--serial <serial-adb>] [--once] [--backend auto|cpu|gpu]
 
 Plataformas: android, linux, ios, windows, macos (alias: mac).
 
@@ -34,6 +34,10 @@ para usar el tuyo.
   run android     Desarrollo (hot reload): debug, firma con la clave de
                   desarrollo local, instala y abre en el teléfono físico y
                   actualiza en vivo vistas declaradas en app.rs (Ctrl+C).
+                  --backend gpu selecciona el backend Vulkan experimental
+                  en el teléfono (propiedad debug.kairux.backend); cpu y
+                  auto (defecto) usan el software propio. La feature
+                  `vulkan` del crate kairux ya viene en el host Android.
   run linux|windows|macos
                   Desarrollo (hot reload): compila en debug y ejecuta la
                   app de escritorio, recargando al guardar (Ctrl+C).
@@ -81,8 +85,8 @@ fn run(args: &[OsString]) -> io::Result<ExitCode> {
         }
         [command, platform, rest @ ..] if command == "run" => {
             let platform = Platform::parse(platform)?;
-            let (serial, once) = parse_run_args(rest)?;
-            return run_platform(platform, serial, once);
+            let (serial, once, backend) = parse_run_args(rest)?;
+            return run_platform(platform, serial, once, backend);
         }
         _ => return Err(invalid(format!("comando inválido\n\n{HELP}"))),
     }
@@ -801,7 +805,12 @@ fn build_platform(platform: Platform) -> io::Result<ExitCode> {
     }
 }
 
-fn run_platform(platform: Platform, serial: Option<OsString>, once: bool) -> io::Result<ExitCode> {
+fn run_platform(
+    platform: Platform,
+    serial: Option<OsString>,
+    once: bool,
+    backend: Option<String>,
+) -> io::Result<ExitCode> {
     let project = env::current_dir()?;
     require_platform_enabled(&project, platform)?;
     validate_project(&project, platform)?;
@@ -812,7 +821,7 @@ fn run_platform(platform: Platform, serial: Option<OsString>, once: bool) -> io:
                 .unwrap_or_default();
             sync_from_config(&project, Platform::Android)?;
             let sdk = sdk_root()?;
-            android_run(&sdk, &project, &serial, once)
+            android_run(&sdk, &project, &serial, once, backend.as_deref())
         }
         Platform::Ios => Err(invalid(
             "la plataforma ios aún no está implementada: todavía no existe un host iOS (platforms/ios)",
@@ -823,17 +832,24 @@ fn run_platform(platform: Platform, serial: Option<OsString>, once: bool) -> io:
                     "--serial solo aplica a run android (para elegir el teléfono físico)",
                 ));
             }
+            if backend.is_some() {
+                return Err(invalid(
+                    "--backend solo aplica a run android (backend Vulkan experimental en el teléfono)",
+                ));
+            }
             desktop_run(&project, desktop, once)
         }
     }
 }
 
 /// Parsea las opciones de `run <plataforma>`: `--serial <serial>` (solo
-/// Android) y `--once`, en cualquier orden. Devuelve el serial solo si se
-/// pasó explícitamente con `--serial`.
-fn parse_run_args(args: &[OsString]) -> io::Result<(Option<OsString>, bool)> {
+/// Android), `--once` y `--backend auto|cpu|gpu` (solo Android), en
+/// cualquier orden. Devuelve el serial solo si se pasó explícitamente
+/// con `--serial`.
+fn parse_run_args(args: &[OsString]) -> io::Result<(Option<OsString>, bool, Option<String>)> {
     let mut serial = None;
     let mut once = false;
+    let mut backend = None;
     let mut index = 0;
     while index < args.len() {
         let flag = &args[index];
@@ -847,6 +863,19 @@ fn parse_run_args(args: &[OsString]) -> io::Result<(Option<OsString>, bool)> {
         } else if flag == "--once" {
             once = true;
             index += 1;
+        } else if flag == "--backend" {
+            let value = args
+                .get(index + 1)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(|| invalid("--backend requiere auto, cpu o gpu"))?;
+            let value = value.to_string_lossy().into_owned();
+            if !matches!(value.as_str(), "auto" | "cpu" | "gpu") {
+                return Err(invalid(format!(
+                    "--backend admite auto, cpu o gpu (recibido: {value})"
+                )));
+            }
+            backend = Some(value);
+            index += 2;
         } else {
             return Err(invalid(format!(
                 "opción no reconocida para run: {}\n\n{HELP}",
@@ -854,7 +883,7 @@ fn parse_run_args(args: &[OsString]) -> io::Result<(Option<OsString>, bool)> {
             )));
         }
     }
-    Ok((serial, once))
+    Ok((serial, once, backend))
 }
 
 /// Configuración base del proyecto (`kairux.toml`): datos del proyecto
@@ -1217,8 +1246,44 @@ fn invoke_build(
         .map_or(ExitCode::FAILURE, ExitCode::from))
 }
 
-fn android_run(sdk: &Path, project: &Path, serial: &OsString, once: bool) -> io::Result<ExitCode> {
+fn set_backend_property(serial: &OsString, backend: &str) -> io::Result<()> {
+    let status = Command::new("adb")
+        .arg("-s")
+        .arg(serial)
+        .args(["shell", "setprop", "debug.kairux.backend", backend])
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other(format!(
+            "no se pudo fijar debug.kairux.backend={backend} en el teléfono"
+        )));
+    }
+    Ok(())
+}
+
+fn android_run(
+    sdk: &Path,
+    project: &Path,
+    serial: &OsString,
+    once: bool,
+    backend: Option<&str>,
+) -> io::Result<ExitCode> {
     if once {
+        if let Some(backend) = backend {
+            // Resolve the physical device first so the
+            // property lands on the same phone the APK opens.
+            let device = Command::new("bash")
+                .arg(sdk.join("platforms/android/install.sh"))
+                .arg("--select")
+                .arg(serial)
+                .output()?;
+            if !device.status.success() {
+                return Err(io::Error::other(
+                    String::from_utf8_lossy(&device.stderr).trim(),
+                ));
+            }
+            let resolved = OsString::from(String::from_utf8_lossy(&device.stdout).trim());
+            set_backend_property(&resolved, backend)?;
+        }
         return invoke_build(sdk, project, "run", Some(serial));
     }
 
@@ -1233,6 +1298,9 @@ fn android_run(sdk: &Path, project: &Path, serial: &OsString, once: bool) -> io:
         ));
     }
     let serial = OsString::from(String::from_utf8_lossy(&device.stdout).trim());
+    if let Some(backend) = backend {
+        set_backend_property(&serial, backend)?;
+    }
     let package = read_project_config(project)?
         .and_then(|config| config.package)
         .or_else(|| {
@@ -1711,7 +1779,7 @@ mod tests {
             .into_iter()
             .map(OsString::from)
             .collect();
-        let (serial, once) = parse_run_args(&args).unwrap();
+        let (serial, once, backend) = parse_run_args(&args).unwrap();
         assert_eq!(serial, Some(OsString::from("phone-1")));
         assert!(once);
 
@@ -1719,13 +1787,30 @@ mod tests {
             .into_iter()
             .map(OsString::from)
             .collect();
-        let (serial, once) = parse_run_args(&args).unwrap();
+        let (serial, once, backend) = parse_run_args(&args).unwrap();
         assert_eq!(serial, Some(OsString::from("phone-2")));
         assert!(!once);
 
-        let (serial, once) = parse_run_args(&[]).unwrap();
+        let (serial, once, backend) = parse_run_args(&[]).unwrap();
         assert_eq!(serial, None);
         assert!(!once);
+        assert_eq!(backend, None);
+    }
+
+    #[test]
+    fn parse_run_args_accepts_backend_values() {
+        for value in ["auto", "cpu", "gpu"] {
+            let args: Vec<OsString> = ["--backend", value].into_iter().map(OsString::from).collect();
+            let (_, _, backend) = parse_run_args(&args).unwrap();
+            assert_eq!(backend, Some(value.to_string()));
+        }
+        for args in [
+            vec![OsString::from("--backend")],
+            vec![OsString::from("--backend"), OsString::from("metal")],
+            vec![OsString::from("--backend"), OsString::new()],
+        ] {
+            assert!(parse_run_args(&args).is_err());
+        }
     }
 
     #[test]
