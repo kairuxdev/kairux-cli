@@ -1,0 +1,12 @@
+[package]
+name = "__NAME__"
+version = "__VERSION__"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "__NAME__"
+path = "lib/main.rs"
+
+[dependencies]
+kairux = { path = "__KAIRUX_PATH__" }

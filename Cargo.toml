@@ -1,0 +1,17 @@
+[package]
+name = "kairux-cli"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "CLI de proyectos de Kairux (binario `kairux`: new/build/run)"
+
+[[bin]]
+name = "kairux"
+path = "src/main.rs"
+
+[dependencies]
+# Solo se usa `kairux::live_layout` (parcheo en vivo de `run android`);
+# el resto del CLI es stdlib + invocación de cargo/adb/scripts.
+# La librería `kairux` es el repo hermano `../kairux` (o define
+# KAIRUX_ROOT si no están uno junto al otro).
+kairux = { path = "../kairux" }

@@ -1,0 +1,619 @@
+use std::{
+    fs,
+    path::PathBuf,
+    process::{Command, Output},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+struct Projects(PathBuf);
+
+impl Projects {
+    fn new() -> Self {
+        let nonce = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let path = std::env::temp_dir().join(format!("kairux cli {} {nonce}", std::process::id()));
+        fs::create_dir(&path).unwrap();
+        Self(path)
+    }
+
+    fn cli(&self, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_kairux"))
+            .args(args)
+            .current_dir(&self.0)
+            .env_remove("KAIRUX_ROOT")
+            .output()
+            .unwrap()
+    }
+}
+
+impl Drop for Projects {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn run_cli_in(dir: &std::path::Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_kairux"))
+        .args(args)
+        .current_dir(dir)
+        .env_remove("KAIRUX_ROOT")
+        .env_remove("ANDROID_SERIAL")
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
+    let projects = Projects::new();
+    let result = projects.cli(&["new", "mi-app", "--id", "com.ejemplo.pulso"]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let app = projects.0.join("mi-app");
+    for file in [
+        "Cargo.toml",
+        "kairux.toml",
+        "lib/main.rs",
+        "lib/src/app.rs",
+        "android/res/drawable/ic_launcher.xml",
+        "desktop/window.rc",
+    ] {
+        assert!(app.join(file).is_file(), "falta {file}");
+    }
+    // El dibujo/logica/titulo de las pantallas van en el codigo (app.rs),
+    // no en kairux.toml: este solo guarda datos base del proyecto.
+    let app_rs = fs::read_to_string(app.join("lib/src/app.rs")).unwrap();
+    assert!(!app_rs.contains("kairux.toml"), "{app_rs}");
+    assert!(!app_rs.contains("toml_value"), "{app_rs}");
+    assert!(
+        app_rs.contains("include_str!(\"../../desktop/window.rc\")"),
+        "{app_rs}"
+    );
+    // La configuración base imprime nombre, identificador y plataformas, y
+    // queda registrada en kairux.toml desde el principio.
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(stdout.contains("nombre: mi-app"), "{stdout}");
+    assert!(
+        stdout.contains("identificador: com.ejemplo.pulso"),
+        "{stdout}"
+    );
+    assert!(stdout.contains("plataformas: android"), "{stdout}");
+    let config = fs::read_to_string(app.join("kairux.toml")).unwrap();
+    assert!(config.contains("schema = 2"), "{config}");
+    assert!(config.contains("name = \"mi-app\""), "{config}");
+    assert!(config.contains("title = \"Mi App\""), "{config}");
+    assert!(
+        config.contains("package = \"com.ejemplo.pulso\""),
+        "{config}"
+    );
+    assert!(config.contains("version = \"0.0.0\""), "{config}");
+    assert!(config.contains("description = \"\""), "{config}");
+    assert!(config.contains("[packages]"), "{config}");
+    assert!(config.contains("[android]"), "{config}");
+    assert!(config.contains("version_code = 1"), "{config}");
+    assert!(!config.contains("[desktop]"), "{config}");
+    assert!(config.contains("[assets]"), "{config}");
+    assert!(config.contains("fonts = \"assets/fonts\""), "{config}");
+    assert!(config.contains("\"android\""), "{config}");
+    // La versión base se propaga a Cargo y al manifiesto Android.
+    let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("version = \"0.0.0\""), "{cargo}");
+    let manifest = fs::read_to_string(app.join("android/AndroidManifest.xml")).unwrap();
+    assert!(
+        manifest.contains("android:versionName=\"0.0.0\""),
+        "{manifest}"
+    );
+    // Esqueleto de assets creado con el proyecto.
+    for dir in ["fonts", "images", "icons"] {
+        assert!(
+            app.join(format!("assets/{dir}/.gitkeep")).is_file(),
+            "falta assets/{dir}"
+        );
+    }
+    let manifest = fs::read_to_string(app.join("android/AndroidManifest.xml")).unwrap();
+    assert!(manifest.contains("package=\"com.ejemplo.pulso\""));
+    assert!(manifest.contains("android:icon=\"@drawable/ic_launcher\""));
+    let source = app.join("lib/src/app.rs");
+    fs::write(&source, "cambios del usuario").unwrap();
+    assert!(!projects.cli(&["new", "mi-app"]).status.success());
+    assert_eq!(fs::read_to_string(source).unwrap(), "cambios del usuario");
+}
+
+#[test]
+fn new_generates_only_the_enabled_platform_resources() {
+    let projects = Projects::new();
+
+    // Solo android: sin escritorio/desktop; versión y descripción por flags.
+    let result = projects.cli(&[
+        "new",
+        "solo-android",
+        "--platforms",
+        "android",
+        "--description",
+        "App \"de prueba\"",
+        "--app-version",
+        "1.2.3",
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let app = projects.0.join("solo-android");
+    assert!(app.join("android/AndroidManifest.xml").is_file());
+    assert!(!app.join("desktop").exists());
+    let config = fs::read_to_string(app.join("kairux.toml")).unwrap();
+    assert!(config.contains("platforms = [\"android\"]"), "{config}");
+    assert!(config.contains("[android]"), "{config}");
+    assert!(!config.contains("[desktop]"), "{config}");
+    // Sin escritorio, la ventana inicial va en el codigo (no window.rc).
+    let app_rs = fs::read_to_string(app.join("lib/src/app.rs")).unwrap();
+    assert!(app_rs.contains("width = 640"), "{app_rs}");
+    assert!(
+        !app_rs.contains("include_str!(\"../../desktop/window.rc\")"),
+        "{app_rs}"
+    );
+    assert!(config.contains("version = \"1.2.3\""), "{config}");
+    // La descripción se escapa como string TOML válido.
+    assert!(
+        config.contains("description = \"App \\\"de prueba\\\"\""),
+        "{config}"
+    );
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(stdout.contains("plataformas: android\n"), "{stdout}");
+    assert!(stdout.contains("versión: 1.2.3"), "{stdout}");
+    assert!(
+        stdout.contains("descripción: App \"de prueba\""),
+        "{stdout}"
+    );
+    let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("version = \"1.2.3\""), "{cargo}");
+    let manifest = fs::read_to_string(app.join("android/AndroidManifest.xml")).unwrap();
+    assert!(
+        manifest.contains("android:versionName=\"1.2.3\""),
+        "{manifest}"
+    );
+
+    // Solo linux: sin recursos android.
+    let result = projects.cli(&[
+        "new",
+        "solo-linux",
+        "--id",
+        "com.ejemplo.linux",
+        "--platforms",
+        "linux",
+    ]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let app = projects.0.join("solo-linux");
+    assert!(app.join("desktop/window.rc").is_file());
+    assert!(!app.join("android").exists());
+    let config = fs::read_to_string(app.join("kairux.toml")).unwrap();
+    assert!(config.contains("platforms = [\"linux\"]"), "{config}");
+    assert!(!config.contains("[android]"), "{config}");
+    assert!(!config.contains("[desktop]"), "{config}");
+}
+
+#[test]
+fn new_without_arguments_requires_a_terminal_instead_of_blocking() {
+    let projects = Projects::new();
+    // Sin terminal (stdin no interactivo) el asistente no debe quedarse
+    // esperando entrada: falla enseguida indicando el uso directo.
+    let output = run_cli_in(&projects.0, &["new"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("requiere una terminal"), "{stderr}");
+    assert!(stderr.contains("kairux new <ruta>"), "{stderr}");
+    assert!(!projects.0.join("mi-app").exists());
+}
+
+#[test]
+fn new_rejects_unknown_platforms_without_creating_the_project() {
+    let projects = Projects::new();
+    let result = projects.cli(&["new", "mi-app", "--platforms", "android,plan9"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("plataforma desconocida: 'plan9'"));
+    assert!(!projects.0.join("mi-app").exists());
+
+    // Versión con formato inválido: tampoco se crea el proyecto.
+    let result = projects.cli(&["new", "otra-app", "--app-version", "1.0"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("versión de la app inválida '1.0'"));
+    assert!(!projects.0.join("otra-app").exists());
+}
+
+#[test]
+fn run_and_build_reject_platforms_not_enabled_in_kairux_toml() {
+    let projects = Projects::new();
+    assert!(
+        projects
+            .cli(&["new", "mi-app", "--platforms", "linux"])
+            .status
+            .success()
+    );
+    let app = projects.0.join("mi-app");
+
+    for args in [&["run", "android"][..], &["build", "android"][..]] {
+        let output = run_cli_in(&app, args);
+        assert!(
+            !output.status.success(),
+            "{args:?} debió fallar: android no habilitada"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("la plataforma android no está habilitada en este proyecto"),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("habilitadas en kairux.toml: linux"),
+            "{stderr}"
+        );
+    }
+}
+
+#[test]
+fn build_derives_cargo_and_manifest_from_kairux_toml() {
+    let projects = Projects::new();
+    assert!(projects.cli(&["new", "mi-app"]).status.success());
+    let app = projects.0.join("mi-app");
+
+    // El usuario solo edita kairux.toml...
+    let config_path = app.join("kairux.toml");
+    let config = fs::read_to_string(&config_path).unwrap();
+    let edited = config
+        .replace("com.ejemplo.pulso", "com.ejemplo.nuevo")
+        .replace("org.kairux.mi_app", "com.ejemplo.nuevo")
+        .replace("Mi App", "Nuevo Título")
+        .replace("0.0.0", "2.3.4")
+        .replace("version_code = 1", "version_code = 7");
+    fs::write(&config_path, edited).unwrap();
+
+    // SDK falso para Android: su salida muestra los ficheros ya sincronizados.
+    let sdk = projects.0.join("sdk");
+    fs::create_dir_all(sdk.join("platforms/android")).unwrap();
+    fs::write(sdk.join("Cargo.toml"), "").unwrap();
+    fs::write(
+        sdk.join("platforms/android/build.sh"),
+        "printf '%s\\n' \"$1\" \"$2\"\ncat Cargo.toml android/AndroidManifest.xml\n",
+    )
+    .unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_kairux"))
+        .args(["run", "android", "--once"])
+        .current_dir(&app)
+        .env("KAIRUX_ROOT", &sdk)
+        .env_remove("ANDROID_SERIAL")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    // Cargo.toml derivado: versión nueva en paquete y binario.
+    assert!(stdout.contains("version = \"2.3.4\""), "{stdout}");
+    // Manifiesto derivado: paquete nuevo, versión y etiqueta nuevas.
+    assert!(stdout.contains("package=\"com.ejemplo.nuevo\""), "{stdout}");
+    assert!(stdout.contains("android:versionName=\"2.3.4\""), "{stdout}");
+    assert!(stdout.contains("android:versionCode=\"7\""), "{stdout}");
+    assert!(
+        stdout.contains("android:label=\"Nuevo Título\""),
+        "{stdout}"
+    );
+
+    // Y los ficheros en disco quedan sincronizados para próximas builds.
+    let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
+    assert!(cargo.contains("version = \"2.3.4\""), "{cargo}");
+    let manifest = fs::read_to_string(app.join("android/AndroidManifest.xml")).unwrap();
+    assert!(
+        manifest.contains("package=\"com.ejemplo.nuevo\""),
+        "{manifest}"
+    );
+
+    // Un valor inválido en la config bloquea la build con mensaje claro,
+    // sin invocar el pipeline.
+    let config = fs::read_to_string(&config_path).unwrap();
+    fs::write(&config_path, config.replace("2.3.4", "abc")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_kairux"))
+        .args(["run", "android", "--once"])
+        .current_dir(&app)
+        .env("KAIRUX_ROOT", &sdk)
+        .env_remove("ANDROID_SERIAL")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("versión inválida 'abc' en [app] version"),
+        "{stderr}"
+    );
+    assert!(!String::from_utf8_lossy(&output.stdout).contains("run\n"));
+}
+
+#[test]
+fn invalid_package_and_wrong_build_directory_fail_before_building() {
+    let projects = Projects::new();
+    assert!(
+        !projects
+            .cli(&["new", "mi-app", "--id", "com.1app"])
+            .status
+            .success()
+    );
+    assert!(!projects.0.join("mi-app").exists());
+    let result = projects.cli(&["build", "android"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("desde la raíz"));
+    let result = projects.cli(&["run", "android"]);
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("desde la raíz"));
+}
+
+#[cfg(unix)]
+#[test]
+fn run_passes_the_selected_serial_and_propagates_build_failure() {
+    let projects = Projects::new();
+    assert!(projects.cli(&["new", "mi-app"]).status.success());
+    let sdk = projects.0.join("sdk");
+    fs::create_dir_all(sdk.join("platforms/android")).unwrap();
+    fs::write(sdk.join("Cargo.toml"), "").unwrap();
+    fs::write(
+        sdk.join("platforms/android/build.sh"),
+        "printf '%s\n' \"$1\" \"$2\"; exit 3\n",
+    )
+    .unwrap();
+
+    let run = |flags: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kairux"))
+            .args(["run", "android"])
+            .args(flags)
+            .current_dir(projects.0.join("mi-app"))
+            .env("KAIRUX_ROOT", &sdk)
+            .env("ANDROID_SERIAL", "env-phone")
+            .output()
+            .unwrap()
+    };
+    for (flags, serial) in [
+        (&["--once"][..], "env-phone"),
+        (
+            &["--serial", "selected-phone", "--once"][..],
+            "selected-phone",
+        ),
+        (
+            &["--once", "--serial", "selected-phone"][..],
+            "selected-phone",
+        ),
+    ] {
+        let output = run(flags);
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(
+            String::from_utf8(output.stdout).unwrap(),
+            format!("run\n{serial}\n")
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn run_without_once_sends_text_updates_without_rebuilding() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::time::{Duration, Instant};
+
+    let projects = Projects::new();
+    assert!(projects.cli(&["new", "mi-app"]).status.success());
+    let app = projects.0.join("mi-app");
+
+    let sdk = projects.0.join("sdk");
+    fs::create_dir_all(sdk.join("platforms/android")).unwrap();
+    fs::write(sdk.join("Cargo.toml"), "").unwrap();
+    fs::write(
+        sdk.join("platforms/android/build.sh"),
+        "printf x >> \"$BUILD_COUNT_FILE\"\n",
+    )
+    .unwrap();
+    fs::write(
+        sdk.join("platforms/android/install.sh"),
+        "printf 'env-phone\n'\n",
+    )
+    .unwrap();
+    let adb = sdk.join("adb");
+    fs::write(&adb, "#!/bin/sh\ncase \"$4\" in\n-T) cat > \"$PATCH_FILE\" ;;\nrun-as) printf ok ;;\n*) exit 2 ;;\nesac\n").unwrap();
+    fs::set_permissions(adb, fs::Permissions::from_mode(0o700)).unwrap();
+    let path = std::env::join_paths(
+        std::iter::once(sdk.clone())
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
+
+    let count_file = projects.0.join("build-count");
+    let patch_file = projects.0.join("text-patch");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_kairux"))
+        .args(["run", "android"])
+        .current_dir(&app)
+        .env("KAIRUX_ROOT", &sdk)
+        .env("ANDROID_SERIAL", "env-phone")
+        .env("BUILD_COUNT_FILE", &count_file)
+        .env("PATCH_FILE", &patch_file)
+        .env("PATH", path)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+
+    let builds = |count_file: &PathBuf| -> usize {
+        fs::read(count_file).map(|bytes| bytes.len()).unwrap_or(0)
+    };
+
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while builds(&count_file) < 1 && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    assert_eq!(builds(&count_file), 1, "run debió compilar una primera vez");
+
+    let source = app.join("lib/src/app.rs");
+    let mut content = fs::read_to_string(&source).unwrap();
+    let start = content.rfind("theme.text(\"").unwrap() + "theme.text(\"".len();
+    let end = start + content[start..].find("\")").unwrap();
+    let expected = format!("{}\tTexto actualizado", &content[start..end]);
+    content.replace_range(start..end, "Texto actualizado");
+    fs::write(&source, content).unwrap();
+
+    while fs::read_to_string(&patch_file).ok().as_deref() != Some(&expected)
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    assert_eq!(fs::read_to_string(patch_file).unwrap(), expected);
+    assert_eq!(builds(&count_file), 1, "guardar texto no debe recompilar");
+}
+
+#[test]
+fn unknown_platform_lists_the_supported_ones() {
+    let projects = Projects::new();
+    assert!(projects.cli(&["new", "mi-app"]).status.success());
+    let app = projects.0.join("mi-app");
+
+    let output = run_cli_in(&app, &["run", "plan9"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("plataforma desconocida: 'plan9'"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("android, linux, ios, windows, macos (alias mac)"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn ios_is_recognized_but_reports_its_host_as_pending() {
+    let projects = Projects::new();
+    // Con ios habilitada en la configuración base, el error es el host pendiente.
+    assert!(
+        projects
+            .cli(&["new", "mi-app", "--platforms", "ios,android"])
+            .status
+            .success()
+    );
+    let app = projects.0.join("mi-app");
+
+    for args in [["run", "ios"], ["build", "ios"]] {
+        let output = run_cli_in(&app, &args);
+        assert!(!output.status.success());
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(stderr.contains("ios aún no está implementada"), "{stderr}");
+        assert!(stderr.contains("host iOS"), "{stderr}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn desktop_platforms_require_the_matching_host() {
+    let projects = Projects::new();
+    // Habilitadas en la config base: el bloqueo ya no es la configuración,
+    // sino el host (en Linux no se puede compilar/ejecutar macOS/Windows).
+    assert!(
+        projects
+            .cli(&["new", "mi-app", "--platforms", "mac,windows,linux"])
+            .status
+            .success()
+    );
+    let app = projects.0.join("mi-app");
+
+    // En un host Linux, macos/mac/windows deben fallar con un mensaje claro.
+    for args in [
+        &["run", "macos"][..],
+        &["run", "mac"][..],
+        &["build", "windows"][..],
+    ] {
+        let output = run_cli_in(&app, args);
+        assert!(
+            !output.status.success(),
+            "{args:?} debió fallar fuera de su host"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.contains("requiere ejecutarse en un host"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("compilación cruzada"), "{stderr}");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn desktop_build_and_run_once_delegate_to_cargo_on_this_host() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let projects = Projects::new();
+    assert!(projects.cli(&["new", "mi-app"]).status.success());
+    let app = projects.0.join("mi-app");
+
+    // Cargo falso: registra sus argumentos y crea un ejecutable trivial.
+    let fakebin = projects.0.join("fakebin");
+    fs::create_dir(&fakebin).unwrap();
+    let cargo = fakebin.join("cargo");
+    fs::write(
+        &cargo,
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CARGO_LOG\"\n\
+         mkdir -p target/debug target/release\n\
+         printf '#!/bin/sh\\necho app-ejecutada\\n' > target/debug/mi-app\n\
+         printf '#!/bin/sh\\necho app-ejecutada\\n' > target/release/mi-app\n\
+         chmod +x target/debug/mi-app target/release/mi-app\n",
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let cargo_log = projects.0.join("cargo.log");
+    let path = format!(
+        "{}:{}",
+        fakebin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_kairux"))
+            .args(args)
+            .current_dir(&app)
+            .env_remove("KAIRUX_ROOT")
+            .env_remove("ANDROID_SERIAL")
+            .env("PATH", &path)
+            .env("CARGO_LOG", &cargo_log)
+            .output()
+            .unwrap()
+    };
+
+    // build linux → cargo build --release (empaquetado release).
+    let output = run(&["build", "linux"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let log = fs::read_to_string(&cargo_log).unwrap();
+    assert!(log.lines().any(|line| line == "build --release"), "{log}");
+
+    // run linux --once → cargo build (debug) + ejecutar el binario.
+    let output = run(&["run", "linux", "--once"]);
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        String::from_utf8_lossy(&output.stdout).contains("app-ejecutada"),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    let log = fs::read_to_string(&cargo_log).unwrap();
+    assert!(log.lines().any(|line| line == "build"), "{log}");
+}
