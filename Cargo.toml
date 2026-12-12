@@ -12,6 +12,8 @@ path = "src/main.rs"
 [dependencies]
 # Solo se usa `kairux::live_layout` (parcheo en vivo de `run android`);
 # el resto del CLI es stdlib + invocación de cargo/adb/scripts.
-# La librería `kairux` es el repo hermano `../kairux` (o define
-# KAIRUX_ROOT si no están uno junto al otro).
-kairux = { path = "../kairux" }
+# La dependencia es por git para que `cargo install --git <este repo>`
+# funcione sin clones previos. Para desarrollar contra tu checkout
+# local, sobrescríbela con `paths` en ~/.cargo/config.toml:
+#   paths = ["/ruta/a/tu/kairux"]
+kairux = { git = "https://github.com/kairuxdev/kairux.git", branch = "main" }

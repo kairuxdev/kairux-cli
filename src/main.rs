@@ -22,8 +22,9 @@ Kairux
 Plataformas: android, linux, ios, windows, macos (alias: mac).
 
 Ejecuta los comandos desde la raíz de la app. Para elegir un teléfono
-Android, usa --serial o ANDROID_SERIAL. Define KAIRUX_ROOT si moviste
-el checkout.
+Android, usa --serial o ANDROID_SERIAL. Si no hay un checkout de Kairux
+a la vista, el CLI lo descarga solo la primera vez; define KAIRUX_ROOT
+para usar el tuyo.
 
   build android   Empaquetado release: APK firmado (target/android/app.apk)
                   sin tocar el teléfono.
@@ -92,33 +93,133 @@ fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
+// Repo de la librería: `sdk_root` lo descarga la primera vez que un
+// comando lo necesita y no encuentra ningún checkout a la vista.
+const SDK_REPO_URL: &str = "https://github.com/kairuxdev/kairux.git";
+
+fn is_sdk_root(root: &Path) -> bool {
+    root.join("platforms/android/build.sh").is_file() && root.join("Cargo.toml").is_file()
+}
+
+// Directorio de datos por SO (local: XDG o ~/.local/share, macOS:
+// ~/Library/Application Support, Windows: %LOCALAPPDATA%), donde vive el
+// checkout descargado automáticamente.
+fn sdk_data_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "windows")]
+    if let Some(local) = env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(local).join("kairux"));
+    }
+    if let Some(xdg) = env::var_os("XDG_DATA_HOME").filter(|v| !v.is_empty()) {
+        return Some(PathBuf::from(xdg).join("kairux"));
+    }
+    let home = PathBuf::from(env::var_os("HOME")?);
+    #[cfg(target_os = "macos")]
+    {
+        Some(home.join("Library").join("Application Support").join("kairux"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Some(home.join(".local").join("share").join("kairux"))
+    }
+}
+
+// Candidatos a checkout de Kairux, en orden: KAIRUX_ROOT (exclusivo si
+// está definido), el repo `kairux` junto a este manifest (layout de
+// desarrollo con repos hermanos, horneado al compilar), su padre (por si
+// el CLI se compiló dentro del checkout) y la caché de datos.
+fn sdk_candidates(
+    manifest_dir: &Path,
+    env_root: Option<PathBuf>,
+    cache_root: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    if let Some(env_root) = env_root {
+        return vec![env_root];
+    }
+    let mut candidates = Vec::new();
+    if let Some(parent) = manifest_dir.parent() {
+        candidates.push(parent.join("kairux"));
+        candidates.push(parent.to_path_buf());
+    } else {
+        candidates.push(manifest_dir.to_path_buf());
+    }
+    if let Some(cache_root) = cache_root {
+        candidates.push(cache_root);
+    }
+    candidates
+}
+
 fn sdk_root() -> io::Result<PathBuf> {
-    // Sin KAIRUX_ROOT: el checkout de Kairux donde se compiló este CLI.
-    // Este crate es un repo propio (`kairux-cli`), hermano del repo
-    // `kairux` en el layout por defecto: el checkout es el directorio
-    // `kairux` junto a este manifest. Si los repos no están uno junto
-    // al otro, define KAIRUX_ROOT apuntando al checkout de kairux.
+    let env_root = env::var_os("KAIRUX_ROOT").map(PathBuf::from);
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let default_root = manifest_dir
-        .parent()
-        .map(|parent| parent.join("kairux"))
-        .unwrap_or(manifest_dir);
-    let root = env::var_os("KAIRUX_ROOT")
-        .map(PathBuf::from)
-        .unwrap_or(default_root);
-    let root = root.canonicalize().map_err(|error| {
-        io::Error::new(
-            error.kind(),
-            format!("no se encuentra Kairux en {}: {error}", root.display()),
-        )
-    })?;
-    if !root.join("platforms/android/build.sh").is_file() || !root.join("Cargo.toml").is_file() {
+    let cache_root = sdk_data_dir().map(|dir| dir.join("kairux"));
+    for candidate in sdk_candidates(&manifest_dir, env_root.clone(), cache_root.clone()) {
+        if is_sdk_root(&candidate) {
+            return candidate.canonicalize().map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("no se encuentra Kairux en {}: {error}", candidate.display()),
+                )
+            });
+        }
+    }
+    // KAIRUX_ROOT explícito pero inválido: se avisa, no se descarga nada.
+    if let Some(root) = &env_root {
+        return Err(match root.canonicalize() {
+            Err(error) => io::Error::new(
+                error.kind(),
+                format!("no se encuentra Kairux en {}: {error}", root.display()),
+            ),
+            Ok(_) => invalid(format!(
+                "KAIRUX_ROOT debe apuntar a un checkout de Kairux: {}",
+                root.display()
+            )),
+        });
+    }
+    // Sin checkout a la vista: descargar la librería una vez en la caché
+    // de datos, para que instalar el CLI sea todo lo que haya que hacer.
+    let Some(cache) = cache_root else {
+        return Err(invalid(
+            "no se encuentra un checkout de Kairux y no se puede determinar dónde descargarlo: define KAIRUX_ROOT con la ruta a un checkout",
+        ));
+    };
+    if cache.exists() {
         return Err(invalid(format!(
-            "KAIRUX_ROOT debe apuntar a un checkout de Kairux (o clona el repo kairux junto a este kairux-cli): {}",
-            root.display()
+            "la caché de Kairux en {} no es un checkout válido: defina KAIRUX_ROOT o borre esa carpeta",
+            cache.display()
         )));
     }
-    Ok(root)
+    if let Some(parent) = cache.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    eprintln!("kairux: descargando la librería de Kairux por primera vez en {}", cache.display());
+    let status = Command::new("git")
+        .args(["clone", "--depth", "1", SDK_REPO_URL])
+        .arg(&cache)
+        .status()
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("hace falta git para descargar la librería de Kairux ({SDK_REPO_URL}) la primera vez: {error}. Instala git o define KAIRUX_ROOT con un checkout local."),
+            )
+        })?;
+    if !status.success() {
+        let _ = fs::remove_dir_all(&cache);
+        return Err(invalid(format!(
+            "no se pudo descargar la librería de Kairux desde {SDK_REPO_URL}; revisa tu conexión o define KAIRUX_ROOT con un checkout local"
+        )));
+    }
+    if !is_sdk_root(&cache) {
+        return Err(invalid(format!(
+            "la descarga en {} no contiene un checkout de Kairux válido",
+            cache.display()
+        )));
+    }
+    cache.canonicalize().map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("no se encuentra Kairux en {}: {error}", cache.display()),
+        )
+    })
 }
 
 const PLATFORM_OPTIONS: [Platform; 5] = [
@@ -1582,6 +1683,27 @@ fn collect_sources(path: &Path, snapshot: &mut SourceSnapshot) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn sdk_candidates_prefer_env_then_sibling_then_cache() {
+        let manifest = Path::new("/tmp/checkouts/kairux-cli");
+        let cache = Some(PathBuf::from("/cache/kairux"));
+        // KAIRUX_ROOT definido: es el único candidato (si falla, se avisa).
+        assert_eq!(
+            sdk_candidates(manifest, Some(PathBuf::from("/opt/kairux")), cache.clone()),
+            vec![PathBuf::from("/opt/kairux")],
+        );
+        // Sin variable: hermano compilado, su padre y la caché de descarga.
+        assert_eq!(
+            sdk_candidates(manifest, None, cache),
+            vec![
+                PathBuf::from("/tmp/checkouts/kairux"),
+                PathBuf::from("/tmp/checkouts"),
+                PathBuf::from("/cache/kairux"),
+            ],
+        );
+    }
 
     #[test]
     fn parse_run_args_accepts_serial_and_once_in_any_order() {

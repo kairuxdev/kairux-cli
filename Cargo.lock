@@ -5,6 +5,7 @@ version = 4
 [[package]]
 name = "kairux"
 version = "0.1.0"
+source = "git+https://github.com/kairuxdev/kairux.git?branch=main#a6476a124103dabf0bd44f1a45b46d6bae69e2a4"
 
 [[package]]
 name = "kairux-cli"
