@@ -1,187 +1,185 @@
 # kairux-cli
 
-CLI de proyectos de Kairux: el binario `kairux` (`new` / `build` /
-`run`). Es un repositorio propio, separado de la librería `kairux`:
-se compila, prueba e instala por su cuenta.
+The Kairux project CLI: the `kairux` binary (`new` / `build` /
+`run`). It is its own repository, separate from the `kairux`
+library: it builds, tests and installs on its own.
 
-Para **usarlo** no necesitas clonar ningún repo: instala el binario
-(abajo) y el CLI se encarga de la librería. El layout de repos
-hermanos es solo para **desarrollar** Kairux:
+To **use** it you don't need to clone any repo: install the binary
+(below) and the CLI takes care of the library. The sibling-repo
+layout is only for **developing** Kairux:
 
 ```text
-../kairux/          librería + hosts de plataforma + pipeline Android
-../kairux-cli/      este repo (CLI: binario, templates/ y tests/)
-../kairux-ejemplos/ ejemplos y banco de pruebas
-../kairux-web/      página oficial (Vue): documentación y generador
+../kairux/          library + platform hosts + Android pipeline
+../kairux-cli/      this repo (CLI: binary, templates/ and tests/)
+../kairux-ejemplos/ examples and test bench
+../kairux-web/      official website (Vue): docs and generator
 ```
 
-## Instalación
+## Installation
 
-Requisitos: el toolchain de Rust (modelado con
-[rustup](https://www.rustup.rs/)) y `git` en el PATH. El binario
-`kairux` queda en `~/.cargo/bin` (Linux/macOS) o
-`%USERPROFILE%\.cargo\bin` (Windows), ya en tu PATH si rustup lo configuró.
+Requirements: the Rust toolchain (via
+[rustup](https://www.rustup.rs/)) and `git` on your PATH. The
+`kairux` binary lands in `~/.cargo/bin` (Linux/macOS) or
+`%USERPROFILE%\.cargo\bin` (Windows), already on your PATH if rustup
+set it up.
 
 ```bash
-# Linux y macOS (terminal)
+# Linux & macOS (terminal)
 cargo install --git https://github.com/kairuxdev/kairux-cli.git
 ```
 
 ```powershell
-# Windows (PowerShell): el mismo comando
+# Windows (PowerShell): the same command
 cargo install --git https://github.com/kairuxdev/kairux-cli.git
 
-# Comprueba que quedó bien (en cualquier plataforma)
+# Check it landed correctly (on any platform)
 kairux --help
 ```
 
-Eso es todo lo que hay que instalar. La primera vez que un comando
-necesita la librería (`kairux new`, `build/run android`), el CLI la
-descarga solo en su caché de datos (ver «`KAIRUX_ROOT`»): nada de
-clonar repos ni cablear rutas a mano.
+That's all there is to install. The first time a command needs the
+library (`kairux new`, `build/run android`), the CLI downloads it on
+its own into its data cache (see "`KAIRUX_ROOT`" below): no cloning
+repos, no wiring paths by hand.
 
-## Primer proyecto, paso a paso
+## Your first project, step by step
 
 ```bash
-# 1. Crea el proyecto (nombre, identificador y plataformas).
-#    La primera vez descarga la librería de Kairux automáticamente.
+# 1. Create the project (name, identifier and platforms).
+#    The first time, it downloads the Kairux library automatically.
 kairux new mi-app --id com.ejemplo.mi_app --platforms android,linux
 
-# 2. Entra en su raíz: todos los comandos se ejecutan desde ahí
+# 2. Go to its root: every command runs from there
 cd mi-app
 
-# 3. Ejecuta en desarrollo (hot reload al guardar; Ctrl+C para salir)
-kairux run linux       # escritorio del host actual
-kairux run android     # teléfono físico (hot reload en vivo en app.rs)
+# 3. Run in development (hot reload on save; Ctrl+C to exit)
+kairux run linux       # this host's desktop
+kairux run android     # physical phone (live hot reload in app.rs)
 
-# 4. Compila release sin tocar el dispositivo
-kairux build android   # APK firmado en target/android/app.apk
+# 4. Build release without touching the device
+kairux build android   # signed APK at target/android/app.apk
 ```
 
-Sin argumentos, `kairux new` abre un asistente interactivo en la
-terminal (nombre, identificador, descripción, versión y plataformas;
-Enter acepta los valores por defecto).
+With no arguments, `kairux new` opens an interactive terminal wizard
+(name, identifier, description, version and platforms; Enter accepts
+the defaults).
 
-La [página oficial](../kairux-web/README.md) incluye un generador web
-con el mismo formulario: valida igual que el CLI y produce este
-comando listo para copiar, además de descargar el scaffold base.
+The [official website](../kairux-web/README.md) includes a web
+generator with the same form: it validates exactly like the CLI and
+produces this command ready to copy, plus a scaffold download.
 
-## Comandos
+## Commands
 
-### `kairux new <ruta> [opciones]`
+### `kairux new <path> [options]`
 
-Crea el proyecto con su ficha editable `kairux.toml` (schema 2) y
-solo los recursos de las plataformas elegidas; nunca sobrescribe un
-proyecto existente.
+Creates the project with its editable `kairux.toml` card (schema 2)
+and only the resources of the chosen platforms; it never overwrites
+an existing project.
 
-| Opción | Qué hace |
+| Option | What it does |
 |---|---|
-| `--id <id>` | Identificador de paquete (defecto: `org.kairux.<nombre>`). Dos o más segmentos como `com.ejemplo.mi_app`. |
-| `--platforms <lista>` | Plataformas con comas: `android`, `linux`, `windows`, `macos`/`mac` (defecto: android + escritorio del host). |
-| `--description <texto>` | Descripción de la app; se guarda en `kairux.toml`. |
-| `--app-version <X.Y.Z>` | Versión inicial (defecto: `0.0.0`). |
+| `--id <id>` | Package identifier (default: `org.kairux.<name>`). Two or more segments like `com.ejemplo.mi_app`. |
+| `--platforms <list>` | Comma list: `android`, `linux`, `windows`, `macos`/`mac` (default: android + this host's desktop). |
+| `--description <text>` | App description; stored in `kairux.toml`. |
+| `--app-version <X.Y.Z>` | Initial version (default: `0.0.0`). |
 
-Qué genera (detalle completo en el README de `kairux`, «Qué genera
-`kairux new`»): `kairux.toml`, `Cargo.toml`, `lib/main.rs`,
-`lib/src/app.rs` (desde `templates/`), el esqueleto `assets/`, y según
-plataformas `android/AndroidManifest.xml` + icono, o
+What it generates (full detail in the `kairux` README, "What
+`kairux new` generates"): `kairux.toml`, `Cargo.toml`, `lib/main.rs`,
+`lib/src/app.rs` (from `templates/`), the `assets/` skeleton, and per
+platform `android/AndroidManifest.xml` + icon, or
 `desktop/window.rc`.
 
-### `kairux build <plataforma>`
+### `kairux build <platform>`
 
-Compila en release. En Android deja el APK firmado en
-`target/android/app.apk` sin tocar el teléfono; en escritorio, el
-binario en `target/release/<app>` (solo en un host de esa plataforma,
-sin compilación cruzada). Antes de compilar deriva `Cargo.toml` y el
-manifiesto Android desde `kairux.toml`: edita solo ese fichero.
+Builds in release. On Android it leaves the signed APK at
+`target/android/app.apk` without touching the phone; on desktop, the
+binary at `target/release/<app>` (only on a host of that platform,
+no cross-compilation yet). Before building it derives `Cargo.toml`
+and the Android manifest from `kairux.toml`: edit only that file.
 
-### `kairux run <plataforma> [--serial <serial>] [--once]`
+### `kairux run <platform> [--serial <serial>] [--once]`
 
-Compila en debug y ejecuta, con hot reload al guardar.
+Builds in debug and runs, with hot reload on save.
 
-| Opción | Qué hace |
+| Option | What it does |
 |---|---|
-| `--serial <serial>` | Serial ADB del teléfono físico (solo Android). Defecto: `$ANDROID_SERIAL` o el único dispositivo autorizado. |
-| `--once` | Una sola pasada sin vigilar ficheros. |
+| `--serial <serial>` | ADB serial of the physical phone (Android only). Default: `$ANDROID_SERIAL` or the only authorized device. |
+| `--once` | A single pass with no file watching. |
 
-En Android instala y abre la app en el teléfono y parchea en vivo los
-cambios recargables de `app.rs` (regiones declaradas y literales
-`theme.text("…")`); otros cambios piden reiniciar el comando. La
-validación móvil es solo en dispositivos físicos, nunca emuladores
-(lo refuerzan los scripts `platforms/android/` de la librería).
+On Android it installs and opens the app on the phone and
+live-patches reloadable changes saved in `app.rs` (declared regions
+and `theme.text("…")` literals); other changes ask you to restart
+the command. Mobile validation is on physical devices only, never
+emulators (the library's `platforms/android/` scripts enforce it).
 
-### Plataformas
+### Platforms
 
-`android`, `linux`, `windows`, `macos` (alias `mac`). `ios` se
-reconoce como nombre, pero todavía no hay host iOS: `build`/`run ios`
-responden con un error explícito. `build`/`run` solo aceptan las
-plataformas listadas en `platforms` de `kairux.toml`; los proyectos
-antiguos sin esa clave no se restringen.
+`android`, `linux`, `windows`, `macos` (alias `mac`). `ios` is
+recognized as a name, but there is no iOS host yet: `build`/`run ios`
+answer with an explicit error. `build`/`run` only accept the
+platforms listed in `platforms` of `kairux.toml`; legacy projects
+without that key are not restricted.
 
 ## `KAIRUX_ROOT`
 
-Identifica el checkout de la librería en tiempo de ejecución (para
-las plantillas de `new`, el pipeline Android y la vigilancia de
-fuentes):
+Identifies the library checkout at runtime (for `new` templates, the
+Android pipeline and source watching). Search order:
 
-En tiempo de ejecución el CLI busca el checkout en este orden:
+1. `$KAIRUX_ROOT`, if set (exclusive: if it is invalid, the CLI
+   reports it instead of downloading anything).
+2. The checkout baked in at compile time (the sibling-repo
+   development layout).
+3. The data cache (`~/.local/share/kairux/kairux` on Linux,
+   `~/Library/Application Support/kairux/kairux` on macOS,
+   `%LOCALAPPDATA%\kairux\kairux` on Windows).
 
-1. `$KAIRUX_ROOT`, si está definido (es exclusivo: si no vale, se avisa).
-2. El checkout horneado al compilar (repo `kairux` junto al manifest;
-   es el caso del layout de desarrollo con repos hermanos).
-3. La caché de datos (`~/.local/share/kairux/kairux` en Linux,
-   `~/Library/Application Support/kairux/kairux` en macOS,
-   `%LOCALAPPDATA%\kairux\kairux` en Windows).
+If none is found, the first command that needs it downloads it there
+(`git clone --depth 1` of the `kairux` repo): installing the binary
+is all it takes. Set `KAIRUX_ROOT` only to use your own checkout
+(e.g. the development layout) instead of the downloaded one.
 
-Si no hay ninguno a la vista, el primer comando que lo necesita lo
-descarga solo ahí (`git clone --depth 1` del repo `kairux`): por eso
-instalar el binario es todo lo que hace falta. Define `KAIRUX_ROOT`
-solo para usar tu propio checkout (por ejemplo, el del layout de
-desarrollo) en vez del descargado.
-
-En compilación, la única dependencia de la librería es
-`kairux::live_layout` (el parcheo en vivo de `kairux run android`),
-declarada por git para que `cargo install --git` funcione sin clones
-previos. Para desarrollar contra tu checkout local, sobrescríbela en
+At compile time, the only library dependency is
+`kairux::live_layout` (live patching in `kairux run android`),
+declared by git so `cargo install --git` works with no prior
+clones. To develop against your local checkout, override it in
 `~/.cargo/config.toml`:
 
 ```toml
-paths = ["/ruta/a/tu/kairux"]
+paths = ["/path/to/your/kairux"]
 ```
 
-La firma de desarrollo Android se gestiona sola (clave y contraseña
-fuera del repo, en `~/.config/kairux/`); no hace falta definir
+The Android development signature manages itself (key and password
+outside the repo, in `~/.config/kairux/`); you don't need to define
 `KAIRUX_ANDROID_KEYSTORE_PASSWORD`.
 
-## Desarrollo
+## Development
 
 ```bash
-cargo run -- --help     # ayuda completa del binario
-cargo test              # 6 unitarias + 13 de integración (tests/cli.rs)
+cargo run -- --help     # full binary help
+cargo test              # 6 unit + 13 integration tests (tests/cli.rs)
 ```
 
-Estructura del repo:
+Repo structure:
 
 ```text
-src/main.rs       CLI completo: new / build / run + hot reload
-templates/        plantillas de proyecto nuevo (app.rs, main.rs,
+src/main.rs       the whole CLI: new / build / run + hot reload
+templates/        new-project templates (app.rs, main.rs,
                   Cargo.toml.in, AndroidManifest.xml, ic_launcher.xml)
-tests/cli.rs      integración: new, sync desde kairux.toml, run android
+tests/cli.rs      integration: new, sync from kairux.toml, run android
 ```
 
-La librería no depende de este repo; el único acoplamiento en código
-es `kairux::live_layout` (abajo se explica en Dependencias).
+The library does not depend on this repo; the only coupling in code
+is `kairux::live_layout` (see Dependencies below).
 
-## Dependencias
+## Dependencies
 
-Este crate depende de `kairux` por git (rama `main`) solo para
-`kairux::live_layout` (el parcheo en vivo de `kairux run android`).
-El resto es biblioteca estándar de Rust más invocaciones a `cargo`,
-`adb` y los scripts `platforms/android/` del checkout de la librería
-(detectado o descargado en tiempo de ejecución, ver «`KAIRUX_ROOT`»).
+This crate depends on `kairux` by git (branch `main`) only for
+`kairux::live_layout` (live patching in `kairux run android`). The
+rest is the Rust standard library plus invocations of `cargo`,
+`adb` and the `platforms/android/` scripts of the library checkout
+(detected or downloaded at runtime, see "`KAIRUX_ROOT`").
 
-La documentación completa (`new` en detalle, plataformas, firma,
-hot reload, limitaciones) está en el README del repo `kairux`
-(`../kairux/README.md`), sección «Crear una app con el CLI». La
-página oficial del proyecto ([kairux.dev](https://kairux.dev)) vive
-en `../kairux-web`.
+The full documentation (`new` in detail, platforms, signing, hot
+reload, limitations) lives in the `kairux` repo README
+(`../kairux/README.md`), section "Creating an app with the CLI". The
+project's official website ([kairux.dev](https://kairux.dev)) lives
+in `../kairux-web`.
