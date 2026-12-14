@@ -2,20 +2,36 @@ use std::{
     fs,
     path::PathBuf,
     process::{Command, Output},
+    sync::atomic::{AtomicU64, Ordering},
     time::{SystemTime, UNIX_EPOCH},
 };
+
+static PROJECT_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct Projects(PathBuf);
 
 impl Projects {
     fn new() -> Self {
-        let nonce = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!("kairux cli {} {nonce}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        // Parallel tests in one process can observe the same clock
+        // tick (notably on macOS), so uniqueness comes from the
+        // timestamp plus a process-local counter, with retries if a
+        // stale directory from an earlier run still occupies the path.
+        for _ in 0..100 {
+            let tick = PROJECT_COUNTER.fetch_add(1, Ordering::SeqCst) as u128;
+            let nonce = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+                ^ (tick.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+            let path =
+                std::env::temp_dir().join(format!("kairux cli {} {nonce}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Self(path),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("could not create {}: {error}", path.display()),
+            }
+        }
+        panic!("could not create a unique temporary project directory")
     }
 
     fn cli(&self, args: &[&str]) -> Output {
