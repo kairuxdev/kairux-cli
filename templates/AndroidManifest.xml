@@ -3,6 +3,10 @@
     package="__ID__" android:versionCode="1" android:versionName="__VERSION__">
     <uses-sdk android:minSdkVersion="33" android:targetSdkVersion="33" />
     <application android:label="__TITLE__" android:icon="@drawable/ic_launcher"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:debuggable="false"
+        android:usesCleartextTraffic="false"
         android:hasCode="true" android:extractNativeLibs="false">
         <activity android:name="org.kairux.host.ImeActivity"
             android:theme="@android:style/Theme.Material.Light.NoActionBar"

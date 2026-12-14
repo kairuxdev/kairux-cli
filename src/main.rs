@@ -262,6 +262,99 @@ fn git_head_revision(root: &Path) -> Option<String> {
     (!revision.is_empty()).then_some(revision)
 }
 
+/// Reads one Git config value in `root` (hardened invocation:
+/// fsmonitor/pager execution vectors disabled). `None` when
+/// unset or unreadable.
+fn git_config_get(root: &Path, key: &str) -> Option<String> {
+    // `--local` reads only the repository's own config file:
+    // command-line `-c` overrides must not leak into the
+    // answer (querying `core.fsmonitor` that way would
+    // always read back our own injected `false`).
+    let output = Command::new("git")
+        .args([
+            "-c",
+            "core.pager=cat",
+            "-C",
+            root.to_str()?,
+            "config",
+            "--local",
+            "--get",
+            key,
+        ])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let value = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!value.is_empty()).then_some(value)
+}
+
+/// Integrity contract for the managed framework cache
+/// (H-05, M06.9E): a matching `HEAD` alone does not prove the
+/// *working tree* that will execute `build.sh` is the pinned
+/// content. The cache is tool-owned (created by this CLI by
+/// cloning the pinned revision), so reuse additionally
+/// requires: clean `git status --porcelain` (no modified
+/// tracked files, type changes/symlink swaps, or untracked
+/// non-ignored inputs), no custom Git hooks (no `core.hooksPath`,
+/// no `core.fsmonitor`, `.git/hooks` holding only samples), a
+/// real `.git` directory, and a regular (non-symlink)
+/// `platforms/android/build.sh`. Explicit `KAIRUX_ROOT`
+/// checkouts are trusted local development trees and are
+/// deliberately NOT subject to this check. Residual limits:
+/// verification-to-execution races by a same-user writer are
+/// out of scope (such a writer already has user-level code
+/// execution); ignored build residue without an execution
+/// role (e.g. `target/`) is not flagged. Fails closed: any
+/// git error reads as unclean.
+fn cache_tree_is_clean(root: &Path) -> bool {
+    let Some(root_str) = root.to_str() else {
+        return false;
+    };
+    let status = Command::new("git")
+        .args([
+            "-c",
+            "core.fsmonitor=false",
+            "-c",
+            "core.pager=cat",
+            "-C",
+            root_str,
+            "status",
+            "--porcelain",
+        ])
+        .output();
+    let clean_status = matches!(status, Ok(out) if out.status.success()
+        && String::from_utf8_lossy(&out.stdout).trim().is_empty());
+    if !clean_status {
+        return false;
+    }
+    if git_config_get(root, "core.hooksPath").is_some()
+        || git_config_get(root, "core.fsmonitor").is_some()
+    {
+        return false;
+    }
+    let Ok(git_meta) = std::fs::symlink_metadata(root.join(".git")) else {
+        return false;
+    };
+    if !git_meta.file_type().is_dir() {
+        return false;
+    }
+    if let Ok(entries) = std::fs::read_dir(root.join(".git").join("hooks")) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            if !name.to_string_lossy().ends_with(".sample") {
+                return false;
+            }
+        }
+    }
+    let build_sh = root.join("platforms/android/build.sh");
+    match std::fs::symlink_metadata(&build_sh) {
+        Ok(meta) => meta.file_type().is_file(),
+        Err(_) => false,
+    }
+}
+
 fn run_git_download(args: &[&str]) -> io::Result<ExitCode> {
     let status = Command::new("git").args(args).status().map_err(|error| {
         io::Error::new(
@@ -311,12 +404,18 @@ fn sdk_root() -> io::Result<PathBuf> {
     };
     if cache.exists() {
         if is_sdk_root(&cache) && git_head_revision(&cache).as_deref() == Some(SDK_REV) {
-            return cache.canonicalize().map_err(|error| {
-                io::Error::new(
-                    error.kind(),
-                    format!("Could not find Kairux at {}: {error}", cache.display()),
-                )
-            });
+            if cache_tree_is_clean(&cache) {
+                return cache.canonicalize().map_err(|error| {
+                    io::Error::new(
+                        error.kind(),
+                        format!("Could not find Kairux at {}: {error}", cache.display()),
+                    )
+                });
+            }
+            return Err(invalid(format!(
+                "The Kairux resource cache at {} matches revision {SDK_REV} at HEAD but its working tree was modified or contains unexpected files, so it will not be executed. Remove that directory to re-download it, or set KAIRUX_ROOT to a local checkout.",
+                cache.display()
+            )));
         }
         return Err(invalid(format!(
             "The Kairux resource cache at {} does not contain revision {SDK_REV}. Set KAIRUX_ROOT or remove that directory.",
@@ -354,7 +453,10 @@ fn sdk_root() -> io::Result<PathBuf> {
             "Could not download Kairux revision {SDK_REV} from {SDK_REPO_URL}. Check your connection, verify that the revision is published, or set KAIRUX_ROOT to a local checkout."
         )));
     }
-    if !is_sdk_root(&cache) || git_head_revision(&cache).as_deref() != Some(SDK_REV) {
+    if !is_sdk_root(&cache)
+        || git_head_revision(&cache).as_deref() != Some(SDK_REV)
+        || !cache_tree_is_clean(&cache)
+    {
         return Err(invalid(format!(
             "The download at {} is not Kairux revision {SDK_REV}",
             cache.display()
@@ -924,6 +1026,10 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
         files.push((
             "android/res/drawable/ic_launcher.xml",
             include_str!("../templates/ic_launcher.xml").to_string(),
+        ));
+        files.push((
+            "android/res/xml/data_extraction_rules.xml",
+            include_str!("../templates/data_extraction_rules.xml").to_string(),
         ));
     }
 
@@ -2143,6 +2249,70 @@ fn collect_sources(path: &Path, snapshot: &mut SourceSnapshot) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn temp_cache_repo(tag: &str) -> PathBuf {
+        static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "kairux-cache-test-{}-{tag}-{n}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("platforms/android")).unwrap();
+        fs::write(dir.join("platforms/android/build.sh"), "#!/bin/sh\n").unwrap();
+        fs::write(dir.join("tracked.txt"), "base\n").unwrap();
+        let git = |args: &[&str]| {
+            let status = Command::new("git")
+                .args(["-C", dir.to_str().unwrap()])
+                .args(args)
+                .status()
+                .unwrap();
+            assert!(status.success(), "git {args:?} failed");
+        };
+        git(&["init", "-q"]);
+        git(&["add", "."]);
+        git(&[
+            "-c", "user.email=cache-test@example.invalid",
+            "-c", "user.name=cache-test",
+            "commit", "-q", "-m", "init",
+        ]);
+        dir
+    }
+
+    #[test]
+    fn cache_tree_cleanliness_detects_tampering() {
+        // Clean pinned tree: reusable.
+        let dir = temp_cache_repo("clean");
+        assert!(cache_tree_is_clean(&dir));
+        // Tracked modification: rejected (would execute
+        // modified content despite matching HEAD).
+        fs::write(dir.join("tracked.txt"), "tampered\n").unwrap();
+        assert!(!cache_tree_is_clean(&dir));
+        let _ = fs::remove_dir_all(&dir);
+
+        // Untracked input: rejected.
+        let dir = temp_cache_repo("untracked");
+        fs::write(dir.join("extra.sh"), "echo hi\n").unwrap();
+        assert!(!cache_tree_is_clean(&dir));
+        let _ = fs::remove_dir_all(&dir);
+
+        // Executable Git hook: rejected (execution vector
+        // outside the tracked tree).
+        let dir = temp_cache_repo("hook");
+        fs::write(dir.join(".git/hooks/pre-commit"), "#!/bin/sh\n").unwrap();
+        assert!(!cache_tree_is_clean(&dir));
+        let _ = fs::remove_dir_all(&dir);
+
+        // Redirected hooks path: rejected.
+        let dir = temp_cache_repo("hookspath");
+        let status = Command::new("git")
+            .args(["-C", dir.to_str().unwrap(), "config", "core.hooksPath", "/tmp/hooks"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        assert!(!cache_tree_is_clean(&dir));
+        let _ = fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn sdk_cache_root_is_keyed_by_the_canonical_revision() {

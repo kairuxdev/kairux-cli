@@ -136,6 +136,19 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
         manifest.contains("android:versionName=\"0.0.0\""),
         "{manifest}"
     );
+    // M06.9E canonical secure defaults in generated manifests.
+    for attr in [
+        "android:allowBackup=\"false\"",
+        "android:dataExtractionRules=\"@xml/data_extraction_rules\"",
+        "android:debuggable=\"false\"",
+        "android:usesCleartextTraffic=\"false\"",
+    ] {
+        assert!(manifest.contains(attr), "missing {attr} in {manifest}");
+    }
+    assert!(
+        app.join("android/res/xml/data_extraction_rules.xml").is_file(),
+        "generated project must ship data_extraction_rules.xml"
+    );
     // Esqueleto de assets creado con el proyecto.
     for dir in ["fonts", "images", "icons"] {
         assert!(

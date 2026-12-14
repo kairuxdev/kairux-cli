@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Canonical extraction rules (M06.9E): no cloud backup and
+     no device-to-device transfer of any app data. Paired with
+     android:allowBackup="false" (pre-API-31 behavior and
+     explicit intent) in every framework/CLI manifest. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="root" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="root" path="." />
+    </device-transfer>
+</data-extraction-rules>

@@ -170,6 +170,27 @@ local path only when `KAIRUX_ROOT` is explicitly set. Resolution:
    verifying `HEAD`; platform resources therefore always match the
    pinned library revision. Set `KAIRUX_ROOT` only to use your own
    checkout (e.g. the development layout) instead of the cache.
+   Cache reuse additionally requires a clean working tree
+   (no modified tracked files, no untracked inputs, no custom
+   Git hooks, `build.sh` a regular file): a matching `HEAD`
+   alone never makes modified cache content executable. On
+   mismatch the CLI refuses with instructions to remove the
+   cache directory (tool-owned, safe to re-download) or set
+   `KAIRUX_ROOT`. Explicit `KAIRUX_ROOT` checkouts are trusted
+   local development trees and are not integrity-checked.
+
+Generated Android manifests ship secure defaults
+(`allowBackup="false"` with `dataExtractionRules` excluding
+all cloud/device transfer, `debuggable="false"`,
+`usesCleartextTraffic="false"`, no permissions, launcher
+activity `exported="true"` + `singleTask` as Android
+requires). `kairux build/run` only synchronizes package,
+version and label from `kairux.toml`; edit
+`android/AndroidManifest.xml` (and
+`android/res/xml/data_extraction_rules.xml`) directly for
+application-specific needs. Debug `run` builds remain
+debuggable via the build script's `--debug-mode`; release
+defaults are never weakened by debug builds.
 
 At compile time, the only library dependency is
 `kairux::live_layout` (live patching in `kairux run android`),
