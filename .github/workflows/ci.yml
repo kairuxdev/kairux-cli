@@ -43,7 +43,6 @@ jobs:
           status=${PIPESTATUS[0]}
           sed -e 's/\x1b\[[0-9;]*m//g' test.log > test-clean.log
           grep -aE 'FAILED|panicked|^error|could not compile' test-clean.log | head -20 | sed 's/^/::error title=Test failure detail::/' || true
-          echo "::error title=CLI test log tail::$(tail -3 test-clean.log | tr '\n' ' ')"
           {
             echo '## CLI test failure output'
             grep -aE 'FAILED|panicked|^error|could not compile' test-clean.log | head -40 || true
@@ -66,4 +65,5 @@ jobs:
           "$GITHUB_WORKSPACE/target/install/bin/kairux" new sample-app --platforms linux
           cd sample-app
           cargo metadata --format-version 1 --offline --no-deps > /dev/null
+          cargo check
           cargo check --locked
