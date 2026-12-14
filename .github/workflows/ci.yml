@@ -41,13 +41,14 @@ jobs:
           set +e
           cargo test --locked 2>&1 | tee test.log
           status=${PIPESTATUS[0]}
-          grep -E '^test .* FAILED$' test.log | sed 's/^/::error title=Failing CLI test::/' || true
-          grep -E 'FAILED|panicked|^error|could not compile' test.log | head -30 | sed 's/^/::error title=Test failure detail::/' || true
+          sed -e 's/\x1b\[[0-9;]*m//g' test.log > test-clean.log
+          grep -aE 'FAILED|panicked|^error|could not compile' test-clean.log | head -20 | sed 's/^/::error title=Test failure detail::/' || true
+          echo "::error title=CLI test log tail::$(tail -3 test-clean.log | tr '\n' ' ')"
           {
             echo '## CLI test failure output'
-            grep -E 'FAILED|panicked|^error|could not compile' test.log | head -40 || true
+            grep -aE 'FAILED|panicked|^error|could not compile' test-clean.log | head -40 || true
             echo '## CLI test log (last 80 lines)'
-            tail -80 test.log
+            tail -80 test-clean.log
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status
       # Install exactly as a user would, with no local framework
