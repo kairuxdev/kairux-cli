@@ -23,6 +23,9 @@ jobs:
           repository: kairuxdev/kairux
           ref: 68a1d6cdaf71ae9a830d73d7c1610d2234d4f871
           path: framework-contract
+      - name: Install the X11 development library (Linux tests link it)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt

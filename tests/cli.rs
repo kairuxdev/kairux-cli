@@ -299,13 +299,17 @@ fn run_and_build_reject_platforms_not_enabled_in_kairux_toml() {
     }
 }
 
+// The fake SDK pipeline is a shell script, so this scenario runs on
+// Unix hosts; Windows exercises the same synchronization rules
+// through the remaining cross-platform tests.
+#[cfg(unix)]
 #[test]
 fn build_derives_cargo_and_manifest_from_kairux_toml() {
     let projects = Projects::new();
     assert!(projects.cli(&["new", "mi-app"]).status.success());
     let app = projects.0.join("mi-app");
 
-    // El usuario solo edita kairux.toml...
+    // The developer edits only kairux.toml...
     let config_path = app.join("kairux.toml");
     let config = fs::read_to_string(&config_path).unwrap();
     let edited = config
@@ -316,7 +320,7 @@ fn build_derives_cargo_and_manifest_from_kairux_toml() {
         .replace("version_code = 1", "version_code = 7");
     fs::write(&config_path, edited).unwrap();
 
-    // SDK falso para Android: su salida muestra los ficheros ya sincronizados.
+    // Fake Android SDK: its output shows the already-synchronized files.
     let sdk = projects.0.join("sdk");
     fs::create_dir_all(sdk.join("platforms/android")).unwrap();
     fs::write(sdk.join("Cargo.toml"), "").unwrap();
@@ -339,9 +343,9 @@ fn build_derives_cargo_and_manifest_from_kairux_toml() {
         String::from_utf8_lossy(&output.stderr)
     );
     let stdout = String::from_utf8_lossy(&output.stdout);
-    // Cargo.toml derivado: versión nueva en paquete y binario.
+    // Derived Cargo.toml: new version in package and binary.
     assert!(stdout.contains("version = \"2.3.4\""), "{stdout}");
-    // Manifiesto derivado: paquete nuevo, versión y etiqueta nuevas.
+    // Derived manifest: new package, version and label.
     assert!(stdout.contains("package=\"com.ejemplo.nuevo\""), "{stdout}");
     assert!(stdout.contains("android:versionName=\"2.3.4\""), "{stdout}");
     assert!(stdout.contains("android:versionCode=\"7\""), "{stdout}");
@@ -350,7 +354,7 @@ fn build_derives_cargo_and_manifest_from_kairux_toml() {
         "{stdout}"
     );
 
-    // Y los ficheros en disco quedan sincronizados para próximas builds.
+    // Files on disk stay synchronized for later builds.
     let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
     assert!(cargo.contains("version = \"2.3.4\""), "{cargo}");
     let manifest = fs::read_to_string(app.join("android/AndroidManifest.xml")).unwrap();
@@ -359,8 +363,8 @@ fn build_derives_cargo_and_manifest_from_kairux_toml() {
         "{manifest}"
     );
 
-    // Un valor inválido en la config bloquea la build con mensaje claro,
-    // sin invocar el pipeline.
+    // An invalid config value blocks the build with a clear message,
+    // without invoking the pipeline.
     let config = fs::read_to_string(&config_path).unwrap();
     fs::write(&config_path, config.replace("2.3.4", "abc")).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_kairux"))

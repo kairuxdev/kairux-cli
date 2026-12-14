@@ -1620,8 +1620,14 @@ fn invoke_build(
     serial: Option<&OsString>,
 ) -> io::Result<ExitCode> {
     let mut builder = Command::new("bash");
+    // Bash accepts forward-slash paths on every host, including
+    // Windows drive-letter paths produced by canonicalization.
     builder
-        .arg(sdk.join("platforms/android/build.sh"))
+        .arg(
+            sdk.join("platforms/android/build.sh")
+                .to_string_lossy()
+                .replace('\\', "/"),
+        )
         .arg(mode)
         .current_dir(project);
     if let Some(serial) = serial {
