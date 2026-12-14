@@ -100,6 +100,8 @@ fn invalid(message: impl Into<String>) -> io::Error {
 // Repo de la librería: `sdk_root` lo descarga la primera vez que un
 // comando lo necesita y no encuentra ningún checkout a la vista.
 const SDK_REPO_URL: &str = "https://github.com/kairuxdev/kairux.git";
+const SDK_VERSION: &str = "0.0.2";
+const SDK_REV: &str = "b752fb280fab3b224c0e4d5d4df6532d5414070c";
 
 fn is_sdk_root(root: &Path) -> bool {
     root.join("platforms/android/build.sh").is_file() && root.join("Cargo.toml").is_file()
@@ -119,7 +121,11 @@ fn sdk_data_dir() -> Option<PathBuf> {
     let home = PathBuf::from(env::var_os("HOME")?);
     #[cfg(target_os = "macos")]
     {
-        Some(home.join("Library").join("Application Support").join("kairux"))
+        Some(
+            home.join("Library")
+                .join("Application Support")
+                .join("kairux"),
+        )
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -127,10 +133,9 @@ fn sdk_data_dir() -> Option<PathBuf> {
     }
 }
 
-// Candidatos a checkout de Kairux, en orden: KAIRUX_ROOT (exclusivo si
-// está definido), el repo `kairux` junto a este manifest (layout de
-// desarrollo con repos hermanos, horneado al compilar), su padre (por si
-// el CLI se compiló dentro del checkout) y la caché de datos.
+// Candidatos a checkout de Kairux, en orden: KAIRUX_ROOT (modo local
+// explícito), el repo `kairux` junto a este manifest (para comandos de
+// desarrollo del CLI), su padre y la caché de datos.
 fn sdk_candidates(
     manifest_dir: &Path,
     env_root: Option<PathBuf>,
@@ -195,7 +200,10 @@ fn sdk_root() -> io::Result<PathBuf> {
     if let Some(parent) = cache.parent() {
         fs::create_dir_all(parent)?;
     }
-    eprintln!("kairux: descargando la librería de Kairux por primera vez en {}", cache.display());
+    eprintln!(
+        "kairux: descargando la librería de Kairux por primera vez en {}",
+        cache.display()
+    );
     let status = Command::new("git")
         .args(["clone", "--depth", "1", SDK_REPO_URL])
         .arg(&cache)
@@ -554,12 +562,24 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
         )
     });
 
-    let sdk = sdk_root()?;
     let title = display_name(name);
+    let local_dependency = env::var_os("KAIRUX_ROOT").map(PathBuf::from);
+    let dependency = match local_dependency {
+        Some(_) => {
+            let sdk = sdk_root()?;
+            format!(
+                "kairux = {{ version = \"{SDK_VERSION}\", path = {} }}",
+                toml_string(&toml_path(&sdk)?)
+            )
+        }
+        None => format!(
+            "kairux = {{ version = \"{SDK_VERSION}\", git = \"{SDK_REPO_URL}\", rev = \"{SDK_REV}\" }}"
+        ),
+    };
     let cargo = include_str!("../templates/Cargo.toml.in")
         .replace("__NAME__", name)
         .replace("__VERSION__", &options.app_version)
-        .replace("__KAIRUX_PATH__", &toml_path(&sdk)?);
+        .replace("__KAIRUX_DEPENDENCY__", &dependency);
     // El codigo de la app manda en renderizado/ventana: con escritorio
     // habilitado, su configuracion va en desktop/window.rc (fichero de
     // plataforma); sin escritorio, valores iniciales en el propio codigo.
@@ -592,7 +612,7 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
         .join(", ");
     let project_config = format!(
         "# Configuración base del proyecto (generada por `kairux new`).\n\
-         # Datos de la app, plataformas habilitadas, paquetes usados y assets.\n\
+          # Datos de la app, plataformas habilitadas, paquetes usados y assets.\n\
          # Edita este fichero para adaptarlos; `kairux build/run <plataforma>`\n\
          # solo acepta las plataformas listadas en `platforms`.\n\
          schema = 2\n\
@@ -606,9 +626,10 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
          description = {description_toml}\n\
          {android_section}\
          [packages]\n\
-         # Paquetes usados por el proyecto (la misma dependencia que declara\n\
-         # Cargo.toml; la ruta es la del checkout al crear el proyecto).\n\
-         kairux = {{ version = \"0.1.0\", path = {sdk_toml} }}\n\
+          # Paquetes usados por el proyecto (la misma dependencia que declara\n\
+          # Cargo.toml). Por defecto queda fijada a una revisión Git exacta;\n\
+          # KAIRUX_ROOT solo habilita el modo local explícito.\n\
+          {dependency}\n\
          \n\
          [assets]\n\
          # Recursos propios de la app: fuentes, imágenes, iconos y logo.\n\
@@ -624,7 +645,7 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
         package_toml = toml_string(id),
         version_toml = toml_string(&options.app_version),
         description_toml = toml_string(&options.description),
-        sdk_toml = toml_string(&sdk.to_string_lossy()),
+        dependency = dependency,
     );
 
     // Solo se generan los recursos de las plataformas habilitadas: el
@@ -1779,7 +1800,7 @@ mod tests {
             .into_iter()
             .map(OsString::from)
             .collect();
-        let (serial, once, backend) = parse_run_args(&args).unwrap();
+        let (serial, once, _backend) = parse_run_args(&args).unwrap();
         assert_eq!(serial, Some(OsString::from("phone-1")));
         assert!(once);
 
@@ -1787,7 +1808,7 @@ mod tests {
             .into_iter()
             .map(OsString::from)
             .collect();
-        let (serial, once, backend) = parse_run_args(&args).unwrap();
+        let (serial, once, _backend) = parse_run_args(&args).unwrap();
         assert_eq!(serial, Some(OsString::from("phone-2")));
         assert!(!once);
 
@@ -1800,7 +1821,10 @@ mod tests {
     #[test]
     fn parse_run_args_accepts_backend_values() {
         for value in ["auto", "cpu", "gpu"] {
-            let args: Vec<OsString> = ["--backend", value].into_iter().map(OsString::from).collect();
+            let args: Vec<OsString> = ["--backend", value]
+                .into_iter()
+                .map(OsString::from)
+                .collect();
             let (_, _, backend) = parse_run_args(&args).unwrap();
             assert_eq!(backend, Some(value.to_string()));
         }

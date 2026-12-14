@@ -9,4 +9,4 @@ name = "__NAME__"
 path = "lib/main.rs"
 
 [dependencies]
-kairux = { path = "__KAIRUX_PATH__" }
+__KAIRUX_DEPENDENCY__

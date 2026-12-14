@@ -102,6 +102,16 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     // La versión base se propaga a Cargo y al manifiesto Android.
     let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
     assert!(cargo.contains("version = \"0.0.0\""), "{cargo}");
+    assert!(
+        cargo.contains(
+            "kairux = { version = \"0.0.2\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"b752fb280fab3b224c0e4d5d4df6532d5414070c\" }"
+        ),
+        "{cargo}"
+    );
+    assert!(
+        !cargo.contains("kairux = { version = \"0.0.2\", path ="),
+        "{cargo}"
+    );
     let manifest = fs::read_to_string(app.join("android/AndroidManifest.xml")).unwrap();
     assert!(
         manifest.contains("android:versionName=\"0.0.0\""),
@@ -121,6 +131,31 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     fs::write(&source, "cambios del usuario").unwrap();
     assert!(!projects.cli(&["new", "mi-app"]).status.success());
     assert_eq!(fs::read_to_string(source).unwrap(), "cambios del usuario");
+}
+
+#[test]
+fn new_uses_an_explicit_local_checkout_only_when_requested() {
+    let projects = Projects::new();
+    let sdk = projects.0.join("sdk");
+    fs::create_dir_all(sdk.join("platforms/android")).unwrap();
+    fs::write(sdk.join("Cargo.toml"), "").unwrap();
+    fs::write(sdk.join("platforms/android/build.sh"), "").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_kairux"))
+        .args(["new", "local-app"])
+        .current_dir(&projects.0)
+        .env("KAIRUX_ROOT", &sdk)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let cargo = fs::read_to_string(projects.0.join("local-app/Cargo.toml")).unwrap();
+    assert!(cargo.contains("version = \"0.0.2\""), "{cargo}");
+    assert!(cargo.contains("path ="), "{cargo}");
+    assert!(!cargo.contains("git ="), "{cargo}");
 }
 
 #[test]

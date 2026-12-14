@@ -121,8 +121,10 @@ without that key are not restricted.
 
 ## `KAIRUX_ROOT`
 
-Identifies the library checkout at runtime (for `new` templates, the
-Android pipeline and source watching). Search order:
+Identifies the library checkout at runtime for the Android pipeline
+and source watching. `kairux new` generates a portable dependency
+using the exact framework revision for `0.0.2`; it uses a local path
+only when `KAIRUX_ROOT` is explicitly set. Search order at runtime:
 
 1. `$KAIRUX_ROOT`, if set (exclusive: if it is invalid, the CLI
    reports it instead of downloading anything).
@@ -139,13 +141,34 @@ is all it takes. Set `KAIRUX_ROOT` only to use your own checkout
 
 At compile time, the only library dependency is
 `kairux::live_layout` (live patching in `kairux run android`),
-declared by git so `cargo install --git` works with no prior
-clones. To develop against your local checkout, override it in
+declared by an exact Git revision so `cargo install --git` works
+without a mutable branch. To develop against your local checkout,
+override it in
 `~/.cargo/config.toml`:
 
 ```toml
 paths = ["/path/to/your/kairux"]
 ```
+
+### Migrating projects generated before CLI `0.0.2`
+
+Older projects may contain an absolute `path` dependency pointing at
+the checkout used during generation. To make one portable without
+changing its app version:
+
+1. Replace the `kairux` entry in `Cargo.toml` with:
+
+   ```toml
+   kairux = { version = "0.0.2", git = "https://github.com/kairuxdev/kairux.git", rev = "b752fb280fab3b224c0e4d5d4df6532d5414070c" }
+   ```
+2. Make the matching `[packages] kairux` entry in `kairux.toml`
+   use the same Git dependency, or remove that entry if the file is
+   not used by the project.
+3. Run `cargo check` and commit the resulting `Cargo.lock`.
+
+Keep `KAIRUX_ROOT` and the `paths` override only for local framework
+development. Updating or reinstalling the CLI does not rewrite an
+existing application's manifest or lockfile.
 
 The Android development signature manages itself (key and password
 outside the repo, in `~/.config/kairux/`); you don't need to define
@@ -172,7 +195,7 @@ is `kairux::live_layout` (see Dependencies below).
 
 ## Dependencies
 
-This crate depends on `kairux` by git (branch `main`) only for
+This crate depends on `kairux` by an exact Git revision only for
 `kairux::live_layout` (live patching in `kairux run android`). The
 rest is the Rust standard library plus invocations of `cargo`,
 `adb` and the `platforms/android/` scripts of the library checkout

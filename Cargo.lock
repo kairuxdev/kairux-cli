@@ -4,20 +4,20 @@ version = 4
 
 [[package]]
 name = "kairux"
-version = "0.1.0"
-source = "git+https://github.com/kairuxdev/kairux.git?branch=main#b6f97e1a28fef45ef3edfdfd1d645a97f3515336"
+version = "0.0.2"
+source = "git+https://github.com/kairuxdev/kairux.git?rev=b752fb280fab3b224c0e4d5d4df6532d5414070c#b752fb280fab3b224c0e4d5d4df6532d5414070c"
 dependencies = [
  "kairux-macros",
 ]
 
 [[package]]
 name = "kairux-cli"
-version = "0.1.0"
+version = "0.0.2"
 dependencies = [
  "kairux",
 ]
 
 [[package]]
 name = "kairux-macros"
-version = "0.1.0"
-source = "git+https://github.com/kairuxdev/kairux.git?branch=main#b6f97e1a28fef45ef3edfdfd1d645a97f3515336"
+version = "0.0.2"
+source = "git+https://github.com/kairuxdev/kairux.git?rev=b752fb280fab3b224c0e4d5d4df6532d5414070c#b752fb280fab3b224c0e4d5d4df6532d5414070c"
