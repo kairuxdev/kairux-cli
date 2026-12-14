@@ -14,13 +14,14 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
-      # Canonical release contract, checked out at the exact pinned
-      # framework revision so compatibility verification cannot
-      # silently become a no-op when no sibling checkout exists.
+      # Canonical release contract, checked out at the first framework
+      # commit that contains release.toml (its framework_revision
+      # field pins the library tree), so compatibility verification
+      # cannot silently become a no-op when no sibling checkout exists.
       - uses: actions/checkout@v4
         with:
           repository: kairuxdev/kairux
-          ref: d181655e1df65090bb816bd8904c239fb839eee3
+          ref: 68a1d6cdaf71ae9a830d73d7c1610d2234d4f871
           path: framework-contract
       - uses: dtolnay/rust-toolchain@stable
         with:
