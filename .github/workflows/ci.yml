@@ -43,6 +43,12 @@ jobs:
           status=${PIPESTATUS[0]}
           grep -E '^test .* FAILED$' test.log | sed 's/^/::error title=Failing CLI test::/' || true
           grep -E 'FAILED|panicked|^error|could not compile' test.log | head -30 | sed 's/^/::error title=Test failure detail::/' || true
+          {
+            echo '## CLI test failure output'
+            grep -E 'FAILED|panicked|^error|could not compile' test.log | head -40 || true
+            echo '## CLI test log (last 80 lines)'
+            tail -80 test.log
+          } >> "$GITHUB_STEP_SUMMARY"
           exit $status
       # Install exactly as a user would, with no local framework
       # override: this fails while the pinned framework revision is
