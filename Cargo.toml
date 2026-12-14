@@ -3,18 +3,19 @@ name = "kairux-cli"
 version = "0.0.2"
 edition = "2024"
 publish = false
-description = "CLI de proyectos de Kairux (binario `kairux`: new/build/run)"
+description = "Kairux project CLI (the `kairux` binary: new/build/run)"
 
 [[bin]]
 name = "kairux"
 path = "src/main.rs"
 
 [dependencies]
-# Solo se usa `kairux::live_layout` (parcheo en vivo de `run android`);
-# el resto del CLI es stdlib + invocación de cargo/adb/scripts.
-# La dependencia queda fijada a una revisión exacta para que instalar el
-# CLI sea reproducible y no actualice aplicaciones existentes por sorpresa.
-# Para desarrollar el CLI contra un checkout local, usa `paths` en
-# ~/.cargo/config.toml:
-#   paths = ["/ruta/a/tu/kairux"]
-kairux = { git = "https://github.com/kairuxdev/kairux.git", rev = "b752fb280fab3b224c0e4d5d4df6532d5414070c", version = "0.0.2" }
+# Only `kairux::live_layout` is used here (live patching in
+# `run android`); the rest of the CLI is stdlib plus cargo/adb/script
+# invocations. The dependency is pinned to the exact framework
+# revision recorded in the framework repository's `release.toml`, so
+# installing the CLI is reproducible and never silently moves an
+# existing application. For CLI development against a local checkout,
+# override it with `paths` in ~/.cargo/config.toml:
+#   paths = ["/path/to/your/kairux"]
+kairux = { git = "https://github.com/kairuxdev/kairux.git", rev = "d181655e1df65090bb816bd8904c239fb839eee3", version = "0.0.2" }

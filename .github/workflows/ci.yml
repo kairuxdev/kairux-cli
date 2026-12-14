@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  test:
+    name: Test and install (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy (warnings denied)
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Test (locked)
+        run: cargo test --locked
+      # Install exactly as a user would, with no local framework
+      # override: this fails while the pinned framework revision is
+      # not reachable from the public remote, by design.
+      - name: Install the CLI from this checkout
+        run: cargo install --path . --locked --root target/install
+      - name: Report the installed CLI version
+        shell: bash
+        run: target/install/bin/kairux --version
+      - name: Generate and validate a project (headless)
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: |
+          "$GITHUB_WORKSPACE/target/install/bin/kairux" new sample-app --platforms linux
+          cd sample-app
+          cargo metadata --format-version 1 --offline --no-deps > /dev/null
+          cargo check --locked

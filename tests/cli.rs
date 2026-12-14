@@ -73,15 +73,18 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
         app_rs.contains("include_str!(\"../../desktop/window.rc\")"),
         "{app_rs}"
     );
+    let changed = app_rs.replace("\"Increment\"", "\"Add one\"");
+    let patches = kairux::live_layout::scaffold_changes(&app_rs, &changed)
+        .expect("generated scaffold should be parseable")
+        .expect("button label change should produce a patch");
+    assert!(patches.iter().any(|(_, patch)| patch.contains("Add one")));
+
     // La configuración base imprime nombre, identificador y plataformas, y
     // queda registrada en kairux.toml desde el principio.
     let stdout = String::from_utf8_lossy(&result.stdout);
-    assert!(stdout.contains("nombre: mi-app"), "{stdout}");
-    assert!(
-        stdout.contains("identificador: com.ejemplo.pulso"),
-        "{stdout}"
-    );
-    assert!(stdout.contains("plataformas: android"), "{stdout}");
+    assert!(stdout.contains("name: mi-app"), "{stdout}");
+    assert!(stdout.contains("package ID: com.ejemplo.pulso"), "{stdout}");
+    assert!(stdout.contains("platforms: android"), "{stdout}");
     let config = fs::read_to_string(app.join("kairux.toml")).unwrap();
     assert!(config.contains("schema = 2"), "{config}");
     assert!(config.contains("name = \"mi-app\""), "{config}");
@@ -104,7 +107,7 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     assert!(cargo.contains("version = \"0.0.0\""), "{cargo}");
     assert!(
         cargo.contains(
-            "kairux = { version = \"0.0.2\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"b752fb280fab3b224c0e4d5d4df6532d5414070c\" }"
+            "kairux = { version = \"0.0.2\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"d181655e1df65090bb816bd8904c239fb839eee3\" }"
         ),
         "{cargo}"
     );
@@ -138,7 +141,13 @@ fn new_uses_an_explicit_local_checkout_only_when_requested() {
     let projects = Projects::new();
     let sdk = projects.0.join("sdk");
     fs::create_dir_all(sdk.join("platforms/android")).unwrap();
-    fs::write(sdk.join("Cargo.toml"), "").unwrap();
+    fs::create_dir_all(sdk.join("src")).unwrap();
+    fs::write(
+        sdk.join("Cargo.toml"),
+        "[package]\nname = \"kairux\"\nversion = \"0.0.2\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    fs::write(sdk.join("src/lib.rs"), "").unwrap();
     fs::write(sdk.join("platforms/android/build.sh"), "").unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_kairux"))
@@ -199,10 +208,10 @@ fn new_generates_only_the_enabled_platform_resources() {
         "{config}"
     );
     let stdout = String::from_utf8_lossy(&result.stdout);
-    assert!(stdout.contains("plataformas: android\n"), "{stdout}");
-    assert!(stdout.contains("versión: 1.2.3"), "{stdout}");
+    assert!(stdout.contains("platforms: android\n"), "{stdout}");
+    assert!(stdout.contains("version: 1.2.3"), "{stdout}");
     assert!(
-        stdout.contains("descripción: App \"de prueba\""),
+        stdout.contains("description: App \"de prueba\""),
         "{stdout}"
     );
     let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
@@ -244,8 +253,8 @@ fn new_without_arguments_requires_a_terminal_instead_of_blocking() {
     let output = run_cli_in(&projects.0, &["new"]);
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(stderr.contains("requiere una terminal"), "{stderr}");
-    assert!(stderr.contains("kairux new <ruta>"), "{stderr}");
+    assert!(stderr.contains("requires a terminal"), "{stderr}");
+    assert!(stderr.contains("kairux new <path>"), "{stderr}");
     assert!(!projects.0.join("mi-app").exists());
 }
 
@@ -254,13 +263,13 @@ fn new_rejects_unknown_platforms_without_creating_the_project() {
     let projects = Projects::new();
     let result = projects.cli(&["new", "mi-app", "--platforms", "android,plan9"]);
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("plataforma desconocida: 'plan9'"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Unknown platform: 'plan9'"));
     assert!(!projects.0.join("mi-app").exists());
 
     // Versión con formato inválido: tampoco se crea el proyecto.
     let result = projects.cli(&["new", "otra-app", "--app-version", "1.0"]);
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("versión de la app inválida '1.0'"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Invalid app version '1.0'"));
     assert!(!projects.0.join("otra-app").exists());
 }
 
@@ -283,13 +292,10 @@ fn run_and_build_reject_platforms_not_enabled_in_kairux_toml() {
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.contains("la plataforma android no está habilitada en este proyecto"),
+            stderr.contains("Platform android is not enabled for this project"),
             "{stderr}"
         );
-        assert!(
-            stderr.contains("habilitadas en kairux.toml: linux"),
-            "{stderr}"
-        );
+        assert!(stderr.contains("enabled in kairux.toml: linux"), "{stderr}");
     }
 }
 
@@ -367,7 +373,7 @@ fn build_derives_cargo_and_manifest_from_kairux_toml() {
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        stderr.contains("versión inválida 'abc' en [app] version"),
+        stderr.contains("Invalid version 'abc' in [app] version"),
         "{stderr}"
     );
     assert!(!String::from_utf8_lossy(&output.stdout).contains("run\n"));
@@ -385,10 +391,10 @@ fn invalid_package_and_wrong_build_directory_fail_before_building() {
     assert!(!projects.0.join("mi-app").exists());
     let result = projects.cli(&["build", "android"]);
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("desde la raíz"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("from the app root"));
     let result = projects.cli(&["run", "android"]);
     assert!(!result.status.success());
-    assert!(String::from_utf8_lossy(&result.stderr).contains("desde la raíz"));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("from the app root"));
 }
 
 #[cfg(unix)]
@@ -520,10 +526,7 @@ fn unknown_platform_lists_the_supported_ones() {
     let output = run_cli_in(&app, &["run", "plan9"]);
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("plataforma desconocida: 'plan9'"),
-        "{stderr}"
-    );
+    assert!(stderr.contains("Unknown platform: 'plan9'"), "{stderr}");
     assert!(
         stderr.contains("android, linux, ios, windows, macos (alias mac)"),
         "{stderr}"
@@ -546,8 +549,11 @@ fn ios_is_recognized_but_reports_its_host_as_pending() {
         let output = run_cli_in(&app, &args);
         assert!(!output.status.success());
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(stderr.contains("ios aún no está implementada"), "{stderr}");
-        assert!(stderr.contains("host iOS"), "{stderr}");
+        assert!(
+            stderr.contains("ios platform is not available yet"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("iOS host"), "{stderr}");
     }
 }
 
@@ -577,11 +583,8 @@ fn desktop_platforms_require_the_matching_host() {
             "{args:?} debió fallar fuera de su host"
         );
         let stderr = String::from_utf8_lossy(&output.stderr);
-        assert!(
-            stderr.contains("requiere ejecutarse en un host"),
-            "{stderr}"
-        );
-        assert!(stderr.contains("compilación cruzada"), "{stderr}");
+        assert!(stderr.contains("requires a"), "{stderr}");
+        assert!(stderr.contains("cross-compilation"), "{stderr}");
     }
 }
 
@@ -651,4 +654,110 @@ fn desktop_build_and_run_once_delegate_to_cargo_on_this_host() {
     );
     let log = fs::read_to_string(&cargo_log).unwrap();
     assert!(log.lines().any(|line| line == "build"), "{log}");
+}
+
+#[test]
+fn version_reports_the_installed_cli_without_a_project() {
+    let projects = Projects::new();
+    for command in ["version", "--version", "-V", "-v"] {
+        let result = projects.cli(&[command]);
+        assert!(result.status.success());
+        assert_eq!(
+            String::from_utf8_lossy(&result.stdout).trim(),
+            concat!("kairux ", env!("CARGO_PKG_VERSION"))
+        );
+    }
+}
+
+#[test]
+fn help_topics_and_command_help_are_available() {
+    let projects = Projects::new();
+    for (args, expected) in [
+        (vec!["help"], "kairux migrate [path]"),
+        (vec!["help", "new"], "kairux new <path>"),
+        (vec!["new", "--help"], "kairux new <path>"),
+        (vec!["build", "--help"], "kairux build <platform>"),
+        (vec!["run", "-h"], "kairux run <platform>"),
+        (vec!["version", "--help"], "kairux version"),
+        (vec!["migrate", "help"], "kairux migrate"),
+    ] {
+        let result = projects.cli(&args);
+        assert!(
+            result.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&result.stdout);
+        assert!(stdout.contains(expected), "{args:?}: {stdout}");
+    }
+    let unknown_topic = projects.cli(&["help", "nope"]);
+    assert!(!unknown_topic.status.success());
+    assert!(String::from_utf8_lossy(&unknown_topic.stderr).contains("Unknown help topic"));
+    // There is intentionally no automatic self-update command: a CLI
+    // update must come through the documented Cargo installation.
+    let update = projects.cli(&["update"]);
+    assert!(!update.status.success());
+    assert!(String::from_utf8_lossy(&update.stderr).contains("Invalid command"));
+}
+
+#[test]
+fn migrate_pins_a_legacy_project_without_touching_sources() {
+    let projects = Projects::new();
+    let app = projects.0.join("mi-app");
+    fs::create_dir_all(app.join("lib/src")).unwrap();
+    fs::write(app.join("lib/main.rs"), "fn main() {}\n").unwrap();
+    let source = "// user code stays untouched\n";
+    fs::write(app.join("lib/src/app.rs"), source).unwrap();
+    fs::write(
+        app.join("Cargo.toml"),
+        "[package]\nname = \"mi-app\"\nversion = \"1.2.3\"\nedition = \"2024\"\npublish = false\n\n[[bin]]\nname = \"mi-app\"\npath = \"lib/main.rs\"\n\n[dependencies]\nkairux = { path = \"C:\\\\Users\\\\A B\\\\kairux\" }\n",
+    )
+    .unwrap();
+    fs::write(
+        app.join("kairux.toml"),
+        "schema = 2\nplatforms = [\"linux\"]\n\n[app]\nname = \"mi-app\"\nversion = \"1.2.3\"\n\n[packages]\nkairux = { version = \"0.1.0\", path = \"C:\\\\Users\\\\A B\\\\kairux\" }\n",
+    )
+    .unwrap();
+
+    let result = Command::new(env!("CARGO_BIN_EXE_kairux"))
+        .arg("migrate")
+        .current_dir(&app)
+        .env_remove("KAIRUX_ROOT")
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
+    assert!(
+        cargo.contains("rev = \"d181655e1df65090bb816bd8904c239fb839eee3\""),
+        "{cargo}"
+    );
+    assert!(cargo.contains("version = \"0.0.2\""), "{cargo}");
+    assert!(!cargo.contains("C:"), "{cargo}");
+    assert!(cargo.contains("version = \"1.2.3\""), "{cargo}");
+    assert_eq!(
+        fs::read_to_string(app.join("lib/src/app.rs")).unwrap(),
+        source
+    );
+    let config = fs::read_to_string(app.join("kairux.toml")).unwrap();
+    assert!(
+        config.contains("rev = \"d181655e1df65090bb816bd8904c239fb839eee3\""),
+        "{config}"
+    );
+
+    let again = Command::new(env!("CARGO_BIN_EXE_kairux"))
+        .arg("migrate")
+        .current_dir(&app)
+        .env_remove("KAIRUX_ROOT")
+        .output()
+        .unwrap();
+    assert!(again.status.success());
+    assert!(
+        String::from_utf8_lossy(&again.stdout).contains("already pinned"),
+        "{}",
+        String::from_utf8_lossy(&again.stdout)
+    );
 }

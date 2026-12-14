@@ -2,5 +2,5 @@
 mod app;
 
 fn main() -> std::io::Result<()> {
-    kairux::run_app(app::App::new())
+    kairux::App::new(app::App::new()).run()
 }

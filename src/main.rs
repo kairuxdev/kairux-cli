@@ -12,50 +12,88 @@ use std::{
 const HELP: &str = "\
 Kairux
 
-  kairux new <ruta> [--id <identificador>] [--platforms <lista>]
-                [--description <texto>] [--app-version <X.Y.Z>]
-  kairux new                  Interactivo (terminal): pide nombre del
-                              proyecto, identificador y plataformas.
-  kairux build <plataforma>
-  kairux run <plataforma> [--serial <serial-adb>] [--once] [--backend auto|cpu|gpu]
+  kairux new <path> [--id <package-id>] [--platforms <list>]
+                   [--description <text>] [--app-version <X.Y.Z>]
+  kairux new                   Create a project interactively.
+  kairux version | --version   Show the installed CLI version.
+  kairux migrate [path]        Pin an existing app to the canonical
+                               framework revision.
+  kairux build <platform>      Build a release without installing it.
+  kairux run <platform>        Run the app in development mode.
 
-Plataformas: android, linux, ios, windows, macos (alias: mac).
+Platforms: android, linux, ios, windows, macos (alias: mac).
 
-Ejecuta los comandos desde la raíz de la app. Para elegir un teléfono
-Android, usa --serial o ANDROID_SERIAL. Si no hay un checkout de Kairux
-a la vista, el CLI lo descarga solo la primera vez; define KAIRUX_ROOT
-para usar el tuyo.
+Run build and run from your app root. Add --once to run without watching
+for changes. Desktop builds require a matching host. iOS is reserved for
+future use.
 
-  build android   Empaquetado release: APK firmado (target/android/app.apk)
-                  sin tocar el teléfono.
-  build linux|windows|macos
-                  Binario de escritorio release (target/release/<app>),
-                  solo en un host de esa plataforma (sin compilación cruzada).
-  run android     Desarrollo (hot reload): debug, firma con la clave de
-                  desarrollo local, instala y abre en el teléfono físico y
-                  actualiza en vivo vistas declaradas en app.rs (Ctrl+C).
-                  --backend gpu selecciona el backend Vulkan experimental
-                  en el teléfono (propiedad debug.kairux.backend); cpu y
-                  auto (defecto) usan el software propio. La feature
-                  `vulkan` del crate kairux ya viene en el host Android.
-  run linux|windows|macos
-                  Desarrollo (hot reload): compila en debug y ejecuta la
-                  app de escritorio, recargando al guardar (Ctrl+C).
-                  --once hace una sola pasada sin vigilar.
-  ios             Pendiente: aún no existe host iOS.
+  build android   Produces a signed APK at target/android/app.apk.
+  run android     Installs and opens a development APK on a physical
+                  device. Use --serial or ANDROID_SERIAL to select it.
+                  Use --backend auto|cpu|gpu to select the renderer.
+                  Saving compatible changes in app.rs updates the running app.
+  run desktop     Rebuilds and reopens the app when source files change
+                  (platform: linux, windows or macos).
 
-`kairux new` genera la configuración base del proyecto en `kairux.toml`
-(nombre, identificador y plataformas habilitadas) y solo crea los recursos
-de las plataformas indicadas con `--platforms android,linux,...`
-(defecto: android + la plataforma de escritorio de este host). Después,
-`build`/`run` solo aceptan plataformas habilitadas en `kairux.toml`;
-edita su clave `platforms` para habilitar más (añadiendo antes sus
-recursos si faltan). Los proyectos antiguos sin `kairux.toml` no se
-restringen.
+Select platforms with --platforms android,linux when creating an app.
+The choices are recorded in kairux.toml. Add any required platform files
+before enabling another platform in that file.
 
-La firma de desarrollo Android se gestiona sola (clave y contraseña fuera
-del repo, en ~/.config/kairux/); no hace falta definir
-KAIRUX_ANDROID_KEYSTORE_PASSWORD.";
+Set KAIRUX_ROOT to use a local framework checkout. Android development
+signing stores the key and password outside the repository in
+~/.config/kairux/.";
+
+const HELP_NEW: &str = "\
+kairux new
+
+  kairux new <path> [--id <package-id>] [--platforms <list>]
+                   [--description <text>] [--app-version <X.Y.Z>]
+  kairux new                   Create a project interactively.
+
+Generated applications depend on the framework by exact Git revision
+(package `kairux` 0.0.2). Set KAIRUX_ROOT only to generate against an
+explicit local framework checkout for development.
+
+The application version defaults to 0.0.0 and is independent of the
+CLI and framework versions.";
+
+const HELP_BUILD: &str = "\
+kairux build
+
+  kairux build <platform>
+
+Builds a release from the application root. Android produces a signed
+APK at target/android/app.apk. Desktop platforms build on a matching
+host only. iOS is not available yet.";
+
+const HELP_RUN: &str = "\
+kairux run
+
+  kairux run <platform> [--serial <adb-serial>] [--once] [--backend auto|cpu|gpu]
+
+Runs the app from its root. Android installs and opens a development
+build on a physical device; --serial or ANDROID_SERIAL selects it.
+Desktop platforms rebuild and reopen on save unless --once is given.
+iOS is not available yet.";
+
+const HELP_VERSION: &str = "\
+kairux version
+
+  kairux version | --version | -V
+
+Prints the installed CLI package version (for example: kairux 0.0.2).";
+
+const HELP_MIGRATE: &str = "\
+kairux migrate
+
+  kairux migrate [path]
+
+Pins an existing application's kairux dependency to the canonical
+framework revision recorded by this CLI. Run it from the application
+root, or pass that root as [path]. It rewrites only the framework
+dependency entries in Cargo.toml and kairux.toml, validates the
+manifest with Cargo metadata, and leaves application sources and the
+application version unchanged.";
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
@@ -72,6 +110,46 @@ fn run(args: &[OsString]) -> io::Result<ExitCode> {
     match args {
         [] => println!("{HELP}"),
         [help] if help == "--help" || help == "-h" || help == "help" => println!("{HELP}"),
+        [help, topic] if help == "help" => {
+            let text = match topic.to_str() {
+                Some("new") => HELP_NEW,
+                Some("build") => HELP_BUILD,
+                Some("run") => HELP_RUN,
+                Some("version" | "--version") => HELP_VERSION,
+                Some("migrate") => HELP_MIGRATE,
+                Some("help" | "--help" | "-h") => HELP,
+                _ => {
+                    return Err(invalid(format!(
+                        "Unknown help topic: {}\n\n{HELP}",
+                        topic.to_string_lossy()
+                    )));
+                }
+            };
+            println!("{text}");
+        }
+        [command]
+            if command == "version"
+                || command == "--version"
+                || command == "-V"
+                || command == "-v" =>
+        {
+            println!("kairux {}", env!("CARGO_PKG_VERSION"));
+        }
+        [command, topic] if command == "new" && is_help_topic(topic) => println!("{HELP_NEW}"),
+        [command, topic] if command == "build" && is_help_topic(topic) => {
+            println!("{HELP_BUILD}")
+        }
+        [command, topic] if command == "run" && is_help_topic(topic) => println!("{HELP_RUN}"),
+        [command, topic]
+            if (command == "version" || command == "--version") && is_help_topic(topic) =>
+        {
+            println!("{HELP_VERSION}")
+        }
+        [command, topic] if command == "migrate" && is_help_topic(topic) => {
+            println!("{HELP_MIGRATE}")
+        }
+        [command] if command == "migrate" => return migrate_project(Path::new(".")),
+        [command, path] if command == "migrate" => return migrate_project(Path::new(path)),
         [command] if command == "new" => {
             return interactive_new();
         }
@@ -88,27 +166,60 @@ fn run(args: &[OsString]) -> io::Result<ExitCode> {
             let (serial, once, backend) = parse_run_args(rest)?;
             return run_platform(platform, serial, once, backend);
         }
-        _ => return Err(invalid(format!("comando inválido\n\n{HELP}"))),
+        _ => return Err(invalid(format!("Invalid command\n\n{HELP}"))),
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn is_help_topic(value: &OsString) -> bool {
+    value == "--help" || value == "-h" || value == "help"
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message.into())
 }
 
-// Framework repository used by runtime commands when no checkout is visible.
+// Canonical release contract projection (M06.2.1). The authoritative
+// record is `release.toml` in the framework repository; these fields
+// must match it, and the Cargo.toml dependency below pins the same
+// revision for reproducibility.
 const SDK_REPO_URL: &str = "https://github.com/kairuxdev/kairux.git";
 const SDK_VERSION: &str = "0.0.2";
-const SDK_REV: &str = "b752fb280fab3b224c0e4d5d4df6532d5414070c";
+const SDK_REV: &str = "d181655e1df65090bb816bd8904c239fb839eee3";
+const TEMPLATE_SCHEMA: u32 = 2;
 
 fn is_sdk_root(root: &Path) -> bool {
     root.join("platforms/android/build.sh").is_file() && root.join("Cargo.toml").is_file()
 }
 
-// Directorio de datos por SO (local: XDG o ~/.local/share, macOS:
-// ~/Library/Application Support, Windows: %LOCALAPPDATA%), donde vive el
-// checkout descargado automáticamente.
+/// Package version declared by a local framework checkout, used only
+/// for explicit local-checkout generation. Falls back to the
+/// canonical contract version when the manifest cannot be read.
+fn sdk_package_version(root: &Path) -> String {
+    let Ok(text) = fs::read_to_string(root.join("Cargo.toml")) else {
+        return SDK_VERSION.to_string();
+    };
+    let mut in_package = false;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            in_package = trimmed.trim_matches(|c| c == '[' || c == ']') == "package";
+            continue;
+        }
+        if in_package
+            && let Some((key, value)) = trimmed.split_once('=')
+            && key.trim() == "version"
+            && let Some(version) = toml_basic_string_token(value.trim())
+        {
+            return version;
+        }
+    }
+    SDK_VERSION.to_string()
+}
+
+// Per-OS data directory (XDG or ~/.local/share, macOS ~/Library/
+// Application Support, Windows %LOCALAPPDATA%) holding downloaded
+// framework resources.
 fn sdk_data_dir() -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     if let Some(local) = env::var_os("LOCALAPPDATA").filter(|v| !v.is_empty()) {
@@ -132,67 +243,83 @@ fn sdk_data_dir() -> Option<PathBuf> {
     }
 }
 
-// Candidatos a checkout de Kairux, en orden: KAIRUX_ROOT (modo local
-// explícito), el repo `kairux` junto a este manifest (para comandos de
-// desarrollo del CLI), su padre y la caché de datos.
-fn sdk_candidates(
-    manifest_dir: &Path,
-    env_root: Option<PathBuf>,
-    cache_root: Option<PathBuf>,
-) -> Vec<PathBuf> {
-    if let Some(env_root) = env_root {
-        return vec![env_root];
-    }
-    let mut candidates = Vec::new();
-    if let Some(parent) = manifest_dir.parent() {
-        candidates.push(parent.join("kairux"));
-        candidates.push(parent.to_path_buf());
-    } else {
-        candidates.push(manifest_dir.to_path_buf());
-    }
-    if let Some(cache_root) = cache_root {
-        candidates.push(cache_root);
-    }
-    candidates
+/// Revision-specific resource cache. The full revision in the
+/// directory name prevents mixing platform resources from one
+/// framework revision with a library pinned to another.
+fn sdk_cache_root(data_dir: Option<PathBuf>) -> Option<PathBuf> {
+    data_dir.map(|dir| dir.join(format!("kairux-{SDK_REV}")))
 }
 
+fn git_head_revision(root: &Path) -> Option<String> {
+    let output = Command::new("git")
+        .args(["-C", root.to_str()?, "rev-parse", "HEAD"])
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let revision = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    (!revision.is_empty()).then_some(revision)
+}
+
+fn run_git_download(args: &[&str]) -> io::Result<ExitCode> {
+    let status = Command::new("git").args(args).status().map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!("Git is required to download Kairux revision {SDK_REV} from {SDK_REPO_URL}: {error}. Install Git or set KAIRUX_ROOT to a local checkout."),
+        )
+    })?;
+    Ok(if status.success() {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+/// Resolves framework platform resources. Explicit `KAIRUX_ROOT` is
+/// the only local-checkout mode; otherwise resources come from the
+/// revision-specific cache for the canonical framework revision.
 fn sdk_root() -> io::Result<PathBuf> {
     let env_root = env::var_os("KAIRUX_ROOT").map(PathBuf::from);
-    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let cache_root = sdk_data_dir().map(|dir| dir.join("kairux"));
-    for candidate in sdk_candidates(&manifest_dir, env_root.clone(), cache_root.clone()) {
-        if is_sdk_root(&candidate) {
-            return candidate.canonicalize().map_err(|error| {
-                io::Error::new(
-                    error.kind(),
-                    format!("no se encuentra Kairux en {}: {error}", candidate.display()),
-                )
-            });
-        }
+    if let Some(root) = &env_root
+        && is_sdk_root(root)
+    {
+        return root.canonicalize().map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("Could not find Kairux at {}: {error}", root.display()),
+            )
+        });
     }
-    // KAIRUX_ROOT explícito pero inválido: se avisa, no se descarga nada.
+    // Explicit but invalid KAIRUX_ROOT: report it, download nothing.
     if let Some(root) = &env_root {
         return Err(match root.canonicalize() {
             Err(error) => io::Error::new(
                 error.kind(),
-                format!("no se encuentra Kairux en {}: {error}", root.display()),
+                format!("Could not find Kairux at {}: {error}", root.display()),
             ),
             Ok(_) => invalid(format!(
-                "KAIRUX_ROOT debe apuntar a un checkout de Kairux: {}",
+                "KAIRUX_ROOT must point to a Kairux checkout: {}",
                 root.display()
             )),
         });
     }
-    // Sin checkout a la vista: descargar la librería una vez en la caché
-    // de datos, para que instalar el CLI sea todo lo que haya que hacer.
-    let Some(cache) = cache_root else {
+    let Some(cache) = sdk_cache_root(sdk_data_dir()) else {
         return Err(invalid(
-            "no se encuentra un checkout de Kairux y no se puede determinar dónde descargarlo: define KAIRUX_ROOT con la ruta a un checkout",
+            "No Kairux data directory found. Set KAIRUX_ROOT to a local checkout.",
         ));
     };
     if cache.exists() {
+        if is_sdk_root(&cache) && git_head_revision(&cache).as_deref() == Some(SDK_REV) {
+            return cache.canonicalize().map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("Could not find Kairux at {}: {error}", cache.display()),
+                )
+            });
+        }
         return Err(invalid(format!(
-            "la caché de Kairux en {} no es un checkout válido: defina KAIRUX_ROOT o borre esa carpeta",
+            "The Kairux resource cache at {} does not contain revision {SDK_REV}. Set KAIRUX_ROOT or remove that directory.",
             cache.display()
         )));
     }
@@ -200,37 +327,56 @@ fn sdk_root() -> io::Result<PathBuf> {
         fs::create_dir_all(parent)?;
     }
     eprintln!(
-        "kairux: descargando la librería de Kairux por primera vez en {}",
+        "kairux: Downloading Kairux framework revision {} to {}",
+        &SDK_REV[..12],
         cache.display()
     );
-    let status = Command::new("git")
-        .args(["clone", "--depth", "1", SDK_REPO_URL])
-        .arg(&cache)
-        .status()
-        .map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!("hace falta git para descargar la librería de Kairux ({SDK_REPO_URL}) la primera vez: {error}. Instala git o define KAIRUX_ROOT con un checkout local."),
-            )
-        })?;
-    if !status.success() {
+    let cloned = run_git_download(&[
+        "clone",
+        "--no-checkout",
+        SDK_REPO_URL,
+        &cache.to_string_lossy(),
+    ])?;
+    let checked_out = if cloned == ExitCode::SUCCESS {
+        run_git_download(&[
+            "-C",
+            &cache.to_string_lossy(),
+            "checkout",
+            "--detach",
+            SDK_REV,
+        ])?
+    } else {
+        ExitCode::FAILURE
+    };
+    if checked_out != ExitCode::SUCCESS {
         let _ = fs::remove_dir_all(&cache);
         return Err(invalid(format!(
-            "no se pudo descargar la librería de Kairux desde {SDK_REPO_URL}; revisa tu conexión o define KAIRUX_ROOT con un checkout local"
+            "Could not download Kairux revision {SDK_REV} from {SDK_REPO_URL}. Check your connection, verify that the revision is published, or set KAIRUX_ROOT to a local checkout."
         )));
     }
-    if !is_sdk_root(&cache) {
+    if !is_sdk_root(&cache) || git_head_revision(&cache).as_deref() != Some(SDK_REV) {
         return Err(invalid(format!(
-            "la descarga en {} no contiene un checkout de Kairux válido",
+            "The download at {} is not Kairux revision {SDK_REV}",
             cache.display()
         )));
     }
     cache.canonicalize().map_err(|error| {
         io::Error::new(
             error.kind(),
-            format!("no se encuentra Kairux en {}: {error}", cache.display()),
+            format!("Could not find Kairux at {}: {error}", cache.display()),
         )
     })
+}
+
+/// Framework tree watched by desktop hot reload. Only an explicit
+/// local checkout is watched: a pinned Git dependency is immutable
+/// for its revision, so desktop runs never need the resource tree.
+fn watched_sdk_root() -> io::Result<Option<PathBuf>> {
+    if env::var_os("KAIRUX_ROOT").is_some() {
+        Ok(Some(sdk_root()?))
+    } else {
+        Ok(None)
+    }
 }
 
 const PLATFORM_OPTIONS: [Platform; 5] = [
@@ -249,9 +395,9 @@ fn prompt_line(label: &str) -> io::Result<String> {
     Ok(line.trim().to_string())
 }
 
-/// Interpreta la selección interactiva de plataformas: números de la
-/// lista (`1`), nombres (`android`, alias `mac`) o mezcla, separados por
-/// comas o espacios. Vacío = valores predeterminados.
+/// Parses an interactive platform selection: list numbers (`1`),
+/// names (`android`, alias `mac`) or a mix, separated by commas or
+/// spaces. Empty means the defaults.
 fn parse_platform_selection(input: &str, defaults: &[Platform]) -> io::Result<Vec<Platform>> {
     if input.trim().is_empty() {
         return Ok(defaults.to_vec());
@@ -267,7 +413,7 @@ fn parse_platform_selection(input: &str, defaults: &[Platform]) -> io::Result<Ve
                 .copied()
                 .ok_or_else(|| {
                     invalid(format!(
-                        "número de plataforma fuera de la lista: {number} (usa 1-{})",
+                        "Platform number out of range: {number} (choose 1–{})",
                         PLATFORM_OPTIONS.len()
                     ))
                 })?
@@ -279,14 +425,12 @@ fn parse_platform_selection(input: &str, defaults: &[Platform]) -> io::Result<Ve
         }
     }
     if selected.is_empty() {
-        return Err(invalid(
-            "selecciona al menos una plataforma (números o nombres separados por comas)",
-        ));
+        return Err(invalid("Select at least one platform by number or name"));
     }
     Ok(selected)
 }
 
-/// Opciones de creación de un proyecto (flags o asistente interactivo).
+/// Project creation options (flags or interactive wizard).
 struct NewOptions {
     id: Option<String>,
     platforms: Vec<Platform>,
@@ -294,25 +438,25 @@ struct NewOptions {
     app_version: String,
 }
 
-/// `kairux new` sin argumentos: asistente interactivo limpio. Pide el
-/// nombre del proyecto, el identificador, la descripción, la versión y
-/// las plataformas; Enter acepta el valor predeterminado en cada paso y
-/// las entradas inválidas se vuelven a pedir. Sin una terminal
-/// (scripts/CI) falla con el uso en vez de quedarse esperando entrada.
+/// `kairux new` without arguments: a clean interactive wizard. It
+/// asks for the project name, package ID, description, version and
+/// platforms; Enter accepts the default at each step and invalid
+/// entries are asked again. Without a terminal (scripts/CI) it fails
+/// with usage instead of waiting for input.
 fn interactive_new() -> io::Result<ExitCode> {
     if !io::stdin().is_terminal() {
         return Err(invalid(
-            "kairux new sin argumentos es interactivo y requiere una terminal; \
-             uso directo: kairux new <ruta> [--id <identificador>] [--platforms <lista>]",
+            "kairux new without arguments requires a terminal. \
+             For scripts, use kairux new <path> [--id <package-id>] [--platforms <list>].",
         ));
     }
 
-    println!("Crear un proyecto Kairux (Ctrl+C para cancelar).\n");
+    println!("Create a Kairux project (Ctrl+C to cancel).\n");
 
     let name = loop {
-        let input = prompt_line("Nombre del proyecto [mi-app]: ")?;
+        let input = prompt_line("Project name [my-app]: ")?;
         let candidate = if input.is_empty() {
-            "mi-app"
+            "my-app"
         } else {
             input.as_str()
         };
@@ -320,13 +464,13 @@ fn interactive_new() -> io::Result<ExitCode> {
             break candidate.to_string();
         }
         eprintln!(
-            "kairux: nombre inválido '{candidate}': empieza con una letra minúscula y usa solo letras ASCII minúsculas, números, guiones o guiones bajos"
+            "kairux: Invalid project name '{candidate}'. Start with a lowercase ASCII letter and use only lowercase ASCII letters, digits, hyphens or underscores."
         );
     };
 
     let default_id = format!("org.kairux.{}", name.replace('-', "_"));
     let id = loop {
-        let input = prompt_line(&format!("Identificador [{default_id}]: "))?;
+        let input = prompt_line(&format!("Package ID [{default_id}]: "))?;
         let candidate = if input.is_empty() {
             default_id.clone()
         } else {
@@ -336,14 +480,14 @@ fn interactive_new() -> io::Result<ExitCode> {
             break candidate;
         }
         eprintln!(
-            "kairux: identificador inválido '{candidate}': usa dos o más segmentos como com.ejemplo.mi_app"
+            "kairux: Invalid package ID '{candidate}'. Use at least two segments, such as com.example.my_app."
         );
     };
 
-    let description = prompt_line("Descripción del proyecto (Enter para dejarla vacía): ")?;
+    let description = prompt_line("Project description (Enter to skip): ")?;
 
     let app_version = loop {
-        let input = prompt_line("Versión de la app [0.0.0]: ")?;
+        let input = prompt_line("App version [0.0.0]: ")?;
         let candidate = if input.is_empty() {
             "0.0.0"
         } else {
@@ -352,14 +496,14 @@ fn interactive_new() -> io::Result<ExitCode> {
         if app_version_is_valid(candidate) {
             break candidate.to_string();
         }
-        eprintln!("kairux: versión inválida '{candidate}': usa el formato X.Y.Z, p. ej. 0.0.0");
+        eprintln!("kairux: Invalid version '{candidate}'. Use X.Y.Z, such as 0.0.0.");
     };
 
     let defaults = default_platforms();
-    println!("\nPlataformas disponibles:");
+    println!("\nAvailable platforms:");
     for (index, platform) in PLATFORM_OPTIONS.iter().enumerate() {
         let mark = if defaults.contains(platform) {
-            " (predeterminada)"
+            " (default)"
         } else {
             ""
         };
@@ -367,7 +511,7 @@ fn interactive_new() -> io::Result<ExitCode> {
     }
     let platforms = loop {
         let input = prompt_line(&format!(
-            "\nSelecciona las plataformas (números o nombres, separados por comas) [{}]: ",
+            "\nSelect platforms (comma-separated numbers or names) [{}]: ",
             format_platform_list(&defaults)
         ))?;
         match parse_platform_selection(&input, &defaults) {
@@ -388,11 +532,12 @@ fn interactive_new() -> io::Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-/// Parsea las opciones de `kairux new`: `--id <identificador>`,
-/// `--platforms <android,linux,...>` (repetible), `--description <texto>`
-/// y `--app-version <X.Y.Z>`, en cualquier orden. Sin `--platforms`, el
-/// defecto es Android más la plataforma de escritorio de este host; la
-/// versión por defecto es `0.0.0` y la descripción, vacía.
+/// Parses `kairux new` options: `--id <package-id>`,
+/// `--platforms <android,linux,...>` (repeatable),
+/// `--description <text>` and `--app-version <X.Y.Z>`, in any order.
+/// Without `--platforms`, the default is Android plus this host's
+/// desktop platform; the default app version is `0.0.0` and the
+/// description is empty.
 fn parse_new_args(args: &[OsString]) -> io::Result<NewOptions> {
     let mut id = None;
     let mut platforms: Vec<Platform> = Vec::new();
@@ -405,11 +550,11 @@ fn parse_new_args(args: &[OsString]) -> io::Result<NewOptions> {
             let value = args
                 .get(index + 1)
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| invalid("--id requiere el identificador del proyecto"))?;
+                .ok_or_else(|| invalid("--id requires a package ID"))?;
             id = Some(
                 value
                     .to_str()
-                    .ok_or_else(|| invalid("identificador inválido"))?
+                    .ok_or_else(|| invalid("Invalid package ID"))?
                     .to_string(),
             );
             index += 2;
@@ -417,10 +562,10 @@ fn parse_new_args(args: &[OsString]) -> io::Result<NewOptions> {
             let value = args
                 .get(index + 1)
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| invalid("--platforms requiere una lista como android,linux"))?;
+                .ok_or_else(|| invalid("--platforms requires a list such as android,linux"))?;
             let value = value
                 .to_str()
-                .ok_or_else(|| invalid("lista de plataformas inválida"))?;
+                .ok_or_else(|| invalid("Invalid platform list"))?;
             for platform in parse_platform_list(value)? {
                 if !platforms.contains(&platform) {
                     platforms.push(platform);
@@ -430,25 +575,25 @@ fn parse_new_args(args: &[OsString]) -> io::Result<NewOptions> {
         } else if flag == "--description" {
             let value = args
                 .get(index + 1)
-                .ok_or_else(|| invalid("--description requiere el texto de descripción"))?;
+                .ok_or_else(|| invalid("--description requires text"))?;
             description = value
                 .to_str()
-                .ok_or_else(|| invalid("descripción inválida"))?
+                .ok_or_else(|| invalid("Invalid description"))?
                 .to_string();
             index += 2;
         } else if flag == "--app-version" {
             let value = args
                 .get(index + 1)
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| invalid("--app-version requiere una versión como 0.0.0"))?;
+                .ok_or_else(|| invalid("--app-version requires a version such as 0.0.0"))?;
             app_version = value
                 .to_str()
-                .ok_or_else(|| invalid("versión de la app inválida"))?
+                .ok_or_else(|| invalid("Invalid app version"))?
                 .to_string();
             index += 2;
         } else {
             return Err(invalid(format!(
-                "opción no reconocida para new: {}\n\n{HELP}",
+                "Unknown option for new: {}\n\n{HELP}",
                 flag.to_string_lossy()
             )));
         }
@@ -464,7 +609,7 @@ fn parse_new_args(args: &[OsString]) -> io::Result<NewOptions> {
     })
 }
 
-/// Versión de app `X.Y.Z` con componentes numéricos (p. ej. `0.0.0`).
+/// App version `X.Y.Z` with numeric components (such as `0.0.0`).
 fn app_version_is_valid(version: &str) -> bool {
     let mut parts = version.split('.');
     (0..3).all(|_| {
@@ -474,7 +619,43 @@ fn app_version_is_valid(version: &str) -> bool {
     }) && parts.next().is_none()
 }
 
-/// Escapa un texto como string básico TOML (`"..."`).
+/// Decodes one TOML basic string token (`"..."`) at the start of
+/// `value`, resolving the standard escapes exactly once. Returns
+/// `None` for an unterminated or malformed token.
+fn toml_basic_string_token(value: &str) -> Option<String> {
+    let mut chars = value.trim_start().chars();
+    if chars.next() != Some('"') {
+        return None;
+    }
+    let mut decoded = String::new();
+    while let Some(ch) = chars.next() {
+        match ch {
+            '"' => return Some(decoded),
+            '\\' => match chars.next()? {
+                '"' => decoded.push('"'),
+                '\\' => decoded.push('\\'),
+                'n' => decoded.push('\n'),
+                'r' => decoded.push('\r'),
+                't' => decoded.push('\t'),
+                'b' => decoded.push('\u{0008}'),
+                'f' => decoded.push('\u{000C}'),
+                'u' => {
+                    let hex: String = chars.by_ref().take(4).collect();
+                    decoded.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                'U' => {
+                    let hex: String = chars.by_ref().take(8).collect();
+                    decoded.push(char::from_u32(u32::from_str_radix(&hex, 16).ok()?)?);
+                }
+                _ => return None,
+            },
+            ch => decoded.push(ch),
+        }
+    }
+    None
+}
+
+/// Escapes text as a TOML basic string (`"..."`), exactly once.
 fn toml_string(value: &str) -> String {
     let mut escaped = String::with_capacity(value.len() + 2);
     escaped.push('"');
@@ -501,7 +682,7 @@ fn parse_platform_list(value: &str) -> io::Result<Vec<Platform>> {
         let part = part.trim();
         if part.is_empty() {
             return Err(invalid(
-                "lista de plataformas inválida: usa algo como android,linux (sin comas vacías)",
+                "Invalid platform list. Use android,linux with no empty entries.",
             ));
         }
         let platform = Platform::parse(&OsString::from(part))?;
@@ -511,14 +692,14 @@ fn parse_platform_list(value: &str) -> io::Result<Vec<Platform>> {
     }
     if platforms.is_empty() {
         return Err(invalid(
-            "lista de plataformas inválida: usa algo como android,linux",
+            "Invalid platform list. Use a list such as android,linux.",
         ));
     }
     Ok(platforms)
 }
 
-/// Plataformas por defecto al crear un proyecto: Android más la
-/// plataforma de escritorio de este host, si la hay.
+/// Default platforms for a new project: Android plus this host's
+/// desktop platform, if it has one.
 fn default_platforms() -> Vec<Platform> {
     let mut platforms = vec![Platform::Android];
     if let Some(host) = Platform::host() {
@@ -535,20 +716,88 @@ fn format_platform_list(platforms: &[Platform]) -> String {
         .join(", ")
 }
 
+/// The portable dependency written by generation and migration:
+/// framework package version plus the exact canonical revision.
+fn canonical_framework_dependency() -> String {
+    format!(
+        "kairux = {{ version = \"{SDK_VERSION}\", git = \"{SDK_REPO_URL}\", rev = \"{SDK_REV}\" }}"
+    )
+}
+
+/// Serializes a filesystem path as a TOML basic string exactly once.
+/// Windows extended-length prefixes produced by canonicalization are
+/// removed first (`\\?\C:\...` becomes `C:\...`; `\\?\UNC\server\...`
+/// becomes `\\server\...`) so Cargo receives an ordinary native path
+/// with drive letters, spaces and Unicode intact.
+fn toml_path_value(path: &Path) -> io::Result<String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| invalid("The Kairux path must be valid UTF-8"))?;
+    Ok(toml_string(&strip_windows_extended_prefix(text)))
+}
+
+fn strip_windows_extended_prefix(text: &str) -> String {
+    for (prefix, replacement) in [
+        (r"\\?\UNC\", r"\\"),
+        (r"\\?\", ""),
+        ("//?/UNC/", "//"),
+        ("//?/", ""),
+    ] {
+        if let Some(rest) = text.strip_prefix(prefix) {
+            return format!("{replacement}{rest}");
+        }
+    }
+    text.to_string()
+}
+
+/// Validates a generated or migrated manifest with Cargo itself.
+/// `--no-deps --offline` parses the workspace manifest without
+/// downloading the pinned framework tree; full dependency resolution
+/// and template compilation are verified by `cargo check`.
+fn validate_project_manifest(project: &Path) -> io::Result<()> {
+    let output = Command::new("cargo")
+        .args([
+            "metadata",
+            "--format-version",
+            "1",
+            "--no-deps",
+            "--offline",
+        ])
+        .current_dir(project)
+        .output()
+        .map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!(
+                    "Could not run Cargo to validate {}: {error}",
+                    project.display()
+                ),
+            )
+        })?;
+    if output.status.success() {
+        return Ok(());
+    }
+    Err(io::Error::other(format!(
+        "Cargo rejected the project manifest in {}: {}",
+        project.display(),
+        String::from_utf8_lossy(&output.stderr).trim()
+    )))
+}
+
 fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
     let name = path.file_name().and_then(|part| part.to_str())
         .filter(|name| project_name_is_valid(name))
-        .ok_or_else(|| invalid("usa un nombre como mi-app: empieza con una letra minúscula y usa solo letras ASCII minúsculas, números, guiones o guiones bajos"))?;
+        .ok_or_else(|| invalid("Use a name such as my-app. Start with a lowercase ASCII letter and use only lowercase ASCII letters, digits, hyphens or underscores."))?;
     let default_id = format!("org.kairux.{}", name.replace('-', "_"));
     let id = options.id.as_deref().unwrap_or(&default_id);
     if !package_id_is_valid(id) {
         return Err(invalid(
-            "el identificador debe tener dos o más segmentos como com.ejemplo.mi_app. Cada segmento empieza con letra ASCII y admite letras, números y guion bajo",
+            "The package ID needs at least two segments, such as com.example.my_app. Start each segment with an ASCII letter and use only letters, digits or underscores.",
         ));
     }
     if !app_version_is_valid(&options.app_version) {
         return Err(invalid(format!(
-            "versión de la app inválida '{}': usa el formato X.Y.Z, p. ej. 0.0.0",
+            "Invalid app version '{}'. Use X.Y.Z, such as 0.0.0.",
             options.app_version
         )));
     }
@@ -567,21 +816,20 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
         Some(_) => {
             let sdk = sdk_root()?;
             format!(
-                "kairux = {{ version = \"{SDK_VERSION}\", path = {} }}",
-                toml_string(&toml_path(&sdk)?)
+                "kairux = {{ version = \"{}\", path = {} }}",
+                sdk_package_version(&sdk),
+                toml_path_value(&sdk)?
             )
         }
-        None => format!(
-            "kairux = {{ version = \"{SDK_VERSION}\", git = \"{SDK_REPO_URL}\", rev = \"{SDK_REV}\" }}"
-        ),
+        None => canonical_framework_dependency(),
     };
     let cargo = include_str!("../templates/Cargo.toml.in")
         .replace("__NAME__", name)
         .replace("__VERSION__", &options.app_version)
         .replace("__KAIRUX_DEPENDENCY__", &dependency);
-    // El codigo de la app manda en renderizado/ventana: con escritorio
-    // habilitado, su configuracion va en desktop/window.rc (fichero de
-    // plataforma); sin escritorio, valores iniciales en el propio codigo.
+    // Application code owns rendering and window choice: with a desktop
+    // platform enabled, its settings live in desktop/window.rc (a platform
+    // file); without one, initial values live in the code itself.
     let window_config = if desktop_enabled {
         "include_str!(\"../../desktop/window.rc\")"
     } else {
@@ -612,7 +860,7 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
          # Application data, enabled platforms, package metadata and assets.\n\
          # Edit this file; `kairux build/run <platform>` only accepts\n\
          # platforms listed in `platforms`.\n\
-         schema = 2\n\
+         schema = {template_schema}\n\
          platforms = [{platforms_toml}]\n\
          \n\
          [app]\n\
@@ -629,9 +877,9 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
           {dependency}\n\
          \n\
          [assets]\n\
-         # Recursos propios de la app: fuentes, imágenes, iconos y logo.\n\
-         # Los directorios se crean con el proyecto; coloca ahí tus ficheros\n\
-         # (p. ej. una fuente en `fonts/`, el logo en `icons/logo.svg`).\n\
+         # Application assets: fonts, images, icons and logo.\n\
+         # The project creates these directories for your files\n\
+         # (for example, a font in `fonts/` or the logo at `icons/logo.svg`).\n\
          root = \"assets\"\n\
          fonts = \"assets/fonts\"\n\
          images = \"assets/images\"\n\
@@ -643,12 +891,13 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
         version_toml = toml_string(&options.app_version),
         description_toml = toml_string(&options.description),
         dependency = dependency,
+        template_schema = TEMPLATE_SCHEMA,
     );
 
-    // Solo se generan los recursos de las plataformas habilitadas: el
-    // dibujo/logica y el titulo inicial van en el codigo (lib/src/app.rs);
-    // la ventana de escritorio tiene su fichero de plataforma
-    // (desktop/window.rc, solo si hay escritorio habilitado).
+    // Only resources for enabled platforms are generated: drawing, logic
+    // and the initial title live in code (lib/src/app.rs); the desktop
+    // window has its platform file (desktop/window.rc, only when a desktop
+    // platform is enabled).
     let mut files: Vec<(&str, String)> = vec![
         (".gitignore", "target/\n".to_string()),
         ("kairux.toml", project_config),
@@ -658,13 +907,13 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
             include_str!("../templates/main.rs").to_string(),
         ),
         ("lib/src/app.rs", app),
-        // Esqueleto de assets declarado en kairux.toml (fuentes, imágenes, iconos/logo).
+        // Asset skeleton declared in kairux.toml (fonts, images, icons/logo).
         ("assets/fonts/.gitkeep", String::new()),
         ("assets/images/.gitkeep", String::new()),
         ("assets/icons/.gitkeep", String::new()),
     ];
     if desktop_enabled {
-        // Configuracion de escritorio (plataforma), incluida por app.rs.
+        // Desktop window settings (platform file), included by app.rs.
         files.push((
             "desktop/window.rc",
             "width = 640\nheight = 420\nscale = 1\n".to_string(),
@@ -681,27 +930,28 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
     fs::create_dir(path).map_err(|error| {
         io::Error::new(
             error.kind(),
-            format!("no se pudo crear {}: {error}", path.display()),
+            format!("Could not create {}: {error}", path.display()),
         )
     })?;
     for (relative, content) in &files {
         let file = path.join(relative);
-        fs::create_dir_all(file.parent().expect("archivo dentro del proyecto"))?;
+        fs::create_dir_all(file.parent().expect("file inside the project"))?;
         OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(file)?
             .write_all(content.as_bytes())?;
     }
-    println!("Proyecto creado en {}", path.display());
-    println!("  nombre: {name}");
-    println!("  identificador: {id}");
-    println!("  versión: {}", options.app_version);
+    validate_project_manifest(path)?;
+    println!("Project created at {}", path.display());
+    println!("  name: {name}");
+    println!("  package ID: {id}");
+    println!("  version: {}", options.app_version);
     if !options.description.is_empty() {
-        println!("  descripción: {}", options.description);
+        println!("  description: {}", options.description);
     }
-    println!("  plataformas: {}", format_platform_list(platforms));
-    println!("  configuración: kairux.toml");
+    println!("  platforms: {}", format_platform_list(platforms));
+    println!("  configuration: kairux.toml");
     Ok(())
 }
 
@@ -732,25 +982,145 @@ fn display_name(name: &str) -> String {
         .join(" ")
 }
 
-fn toml_path(path: &Path) -> io::Result<String> {
-    let path = path
-        .to_str()
-        .ok_or_else(|| invalid("la ruta a Kairux debe ser UTF-8"))?;
-    let mut escaped = String::new();
-    for ch in path.chars() {
-        match ch {
-            '"' => escaped.push_str("\\\""),
-            '\\' => escaped.push_str("\\\\"),
-            ch if ch.is_control() => escaped.push_str(&format!("\\u{:04X}", ch as u32)),
-            ch => escaped.push(ch),
-        }
+/// Pins an existing application's framework dependency to the
+/// canonical revision. Only the `kairux` entries in `Cargo.toml` and
+/// `kairux.toml` change; application sources, application version and
+/// `Cargo.lock` are left for the developer's normal Cargo workflow.
+/// Originals are restored if Cargo rejects the migrated manifest.
+fn migrate_project(project: &Path) -> io::Result<ExitCode> {
+    let cargo_path = project.join("Cargo.toml");
+    if !cargo_path.is_file() {
+        return Err(invalid(format!(
+            "No Cargo.toml found in {}. Run `kairux migrate` from an application root or pass that root as an argument.",
+            project.display()
+        )));
     }
-    Ok(escaped)
+    let cargo_original = fs::read_to_string(&cargo_path)
+        .map_err(|error| invalid(format!("Could not read {}: {error}", cargo_path.display())))?;
+    let cargo_updated = replace_dependency_entry(&cargo_original, "dependencies", true);
+    let config_path = project.join("kairux.toml");
+    let config_original = if config_path.is_file() {
+        Some(fs::read_to_string(&config_path).map_err(|error| {
+            invalid(format!("Could not read {}: {error}", config_path.display()))
+        })?)
+    } else {
+        None
+    };
+    let config_updated = config_original
+        .as_ref()
+        .map(|text| replace_dependency_entry(text, "packages", false));
+
+    if cargo_updated == cargo_original && config_updated.as_ref() == config_original.as_ref() {
+        validate_project_manifest(project)?;
+        println!(
+            "Framework dependency already pinned to kairux {SDK_VERSION} revision {}",
+            &SDK_REV[..12]
+        );
+        return Ok(ExitCode::SUCCESS);
+    }
+
+    fs::write(&cargo_path, &cargo_updated)
+        .map_err(|error| invalid(format!("Could not write {}: {error}", cargo_path.display())))?;
+    if let (Some(path), Some(updated)) = (
+        &config_path.is_file().then_some(&config_path),
+        &config_updated,
+    ) && Some(updated.as_str()) != config_original.as_deref()
+    {
+        fs::write(path, updated)
+            .map_err(|error| invalid(format!("Could not write {}: {error}", path.display())))?;
+    }
+    if let Err(error) = validate_project_manifest(project) {
+        let _ = fs::write(&cargo_path, &cargo_original);
+        if let (Some(original), Some(path)) = (
+            &config_original,
+            config_path.is_file().then_some(&config_path),
+        ) {
+            let _ = fs::write(path, original);
+        }
+        return Err(invalid(format!(
+            "Migration was rolled back. Cargo rejected the migrated manifest: {error}"
+        )));
+    }
+    println!(
+        "Migrated the kairux dependency to version {SDK_VERSION} at revision {}",
+        &SDK_REV[..12]
+    );
+    println!("Run `cargo check` in the application and commit the resulting Cargo.lock.");
+    Ok(ExitCode::SUCCESS)
 }
 
-/// Plataformas destino de `build`/`run`. Android usa el host/pipeline
-/// propio; linux/windows/macos usan el host de escritorio compilado
-/// nativamente en el host actual; ios todavía no tiene host.
+/// Replaces (or inserts) the `kairux` entry inside one TOML section
+/// with the canonical dependency, preserving any declared features.
+fn replace_dependency_entry(text: &str, section_name: &str, create_section: bool) -> String {
+    let mut section = String::new();
+    let mut output: Vec<String> = Vec::new();
+    let mut replaced = false;
+    let mut section_header: Option<usize> = None;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') {
+            section = trimmed
+                .trim_matches(|c| c == '[' || c == ']')
+                .trim()
+                .to_string();
+            if section == section_name {
+                section_header = Some(output.len());
+            }
+            output.push(line.to_string());
+            continue;
+        }
+        let key = trimmed.split_once('=').map(|(key, _)| key.trim());
+        if section == section_name && key == Some("kairux") && !replaced {
+            let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
+            output.push(format!(
+                "{indent}{}",
+                dependency_with_existing_features(line, &canonical_framework_dependency())
+            ));
+            replaced = true;
+        } else {
+            output.push(line.to_string());
+        }
+    }
+    if !replaced {
+        let canonical = canonical_framework_dependency();
+        match section_header {
+            Some(header) => output.insert(header + 1, canonical),
+            None if create_section => {
+                output.push(format!("[{section_name}]"));
+                output.push(canonical);
+            }
+            None => {}
+        }
+    }
+    let mut updated = output.join("\n");
+    if text.ends_with('\n') || !updated.is_empty() {
+        updated.push('\n');
+    }
+    updated
+}
+
+fn dependency_with_existing_features(line: &str, canonical: &str) -> String {
+    let Some(start) = line.find("features") else {
+        return canonical.to_string();
+    };
+    let Some(eq) = line[start..].find('=') else {
+        return canonical.to_string();
+    };
+    let value_start = start + eq + 1;
+    let Some(close) = line[value_start..].find(']') else {
+        return canonical.to_string();
+    };
+    let features = line[value_start..=value_start + close].trim();
+    format!(
+        "{}, features = {} }}",
+        canonical.trim_end_matches('}').trim_end(),
+        features
+    )
+}
+
+/// Target platforms for `build`/`run`. Android uses its own host and
+/// pipeline; linux/windows/macos use the desktop host compiled natively
+/// on this host; ios has no host yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Platform {
     Android,
@@ -769,7 +1139,7 @@ impl Platform {
             Some("windows") => Ok(Self::Windows),
             Some("macos" | "mac") => Ok(Self::Macos),
             _ => Err(invalid(format!(
-                "plataforma desconocida: '{}'. Plataformas disponibles: android, linux, ios, windows, macos (alias mac)",
+                "Unknown platform: '{}'. Available platforms: android, linux, ios, windows, macos (alias mac)",
                 value.to_string_lossy()
             ))),
         }
@@ -785,8 +1155,8 @@ impl Platform {
         }
     }
 
-    /// Plataforma del host donde se ejecuta este CLI, si tiene host de
-    /// escritorio o pipeline propio.
+    /// Host platform where this CLI runs, if it has a desktop host or
+    /// its own pipeline.
     fn host() -> Option<Self> {
         if cfg!(target_os = "linux") {
             Some(Self::Linux)
@@ -817,7 +1187,7 @@ fn build_platform(platform: Platform) -> io::Result<ExitCode> {
             invoke_build(&sdk, &project, "project", None)
         }
         Platform::Ios => Err(invalid(
-            "la plataforma ios aún no está implementada: todavía no existe un host iOS (platforms/ios)",
+            "The ios platform is not available yet. The iOS host is pending (platforms/ios).",
         )),
         desktop => desktop_build(&project, desktop),
     }
@@ -842,28 +1212,26 @@ fn run_platform(
             android_run(&sdk, &project, &serial, once, backend.as_deref())
         }
         Platform::Ios => Err(invalid(
-            "la plataforma ios aún no está implementada: todavía no existe un host iOS (platforms/ios)",
+            "The ios platform is not available yet. The iOS host is pending (platforms/ios).",
         )),
         desktop => {
             if serial.is_some() {
                 return Err(invalid(
-                    "--serial solo aplica a run android (para elegir el teléfono físico)",
+                    "--serial applies only to run android and selects a physical device",
                 ));
             }
             if backend.is_some() {
-                return Err(invalid(
-                    "--backend solo aplica a run android (backend Vulkan experimental en el teléfono)",
-                ));
+                return Err(invalid("--backend applies only to run android"));
             }
             desktop_run(&project, desktop, once)
         }
     }
 }
 
-/// Parsea las opciones de `run <plataforma>`: `--serial <serial>` (solo
-/// Android), `--once` y `--backend auto|cpu|gpu` (solo Android), en
-/// cualquier orden. Devuelve el serial solo si se pasó explícitamente
-/// con `--serial`.
+/// Parses `run <platform>` options: `--serial <serial>` (Android
+/// only), `--once` and `--backend auto|cpu|gpu` (Android only), in
+/// any order. Returns the serial only when passed explicitly with
+/// `--serial`.
 fn parse_run_args(args: &[OsString]) -> io::Result<(Option<OsString>, bool, Option<String>)> {
     let mut serial = None;
     let mut once = false;
@@ -875,7 +1243,7 @@ fn parse_run_args(args: &[OsString]) -> io::Result<(Option<OsString>, bool, Opti
             let value = args
                 .get(index + 1)
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| invalid("--serial requiere el identificador ADB del teléfono"))?;
+                .ok_or_else(|| invalid("--serial requires an ADB device serial"))?;
             serial = Some(value.clone());
             index += 2;
         } else if flag == "--once" {
@@ -885,18 +1253,18 @@ fn parse_run_args(args: &[OsString]) -> io::Result<(Option<OsString>, bool, Opti
             let value = args
                 .get(index + 1)
                 .filter(|value| !value.is_empty())
-                .ok_or_else(|| invalid("--backend requiere auto, cpu o gpu"))?;
+                .ok_or_else(|| invalid("--backend requires auto, cpu or gpu"))?;
             let value = value.to_string_lossy().into_owned();
             if !matches!(value.as_str(), "auto" | "cpu" | "gpu") {
                 return Err(invalid(format!(
-                    "--backend admite auto, cpu o gpu (recibido: {value})"
+                    "--backend accepts auto, cpu or gpu (received: {value})"
                 )));
             }
             backend = Some(value);
             index += 2;
         } else {
             return Err(invalid(format!(
-                "opción no reconocida para run: {}\n\n{HELP}",
+                "Unknown option for run: {}\n\n{HELP}",
                 flag.to_string_lossy()
             )));
         }
@@ -904,14 +1272,13 @@ fn parse_run_args(args: &[OsString]) -> io::Result<(Option<OsString>, bool, Opti
     Ok((serial, once, backend))
 }
 
-/// Configuración base del proyecto (`kairux.toml`): datos del proyecto
-/// (identidad, plataformas, paquetes, assets) y empaquetado por
-/// plataforma (`[android] version_code`). No contiene renderizado, dibujo
-/// ni lógica de pantallas: eso vive en el código de la app
-/// (`lib/src/app.rs`), y la ventana de escritorio en su fichero de
-/// plataforma (`desktop/window.rc`). Los ficheros derivados de
-/// empaquetado (Cargo.toml, manifiesto Android) se sincronizan desde
-/// aquí en cada build/run.
+/// Base project configuration (`kairux.toml`): project data
+/// (identity, platforms, packages, assets) and per-platform packaging
+/// (`[android] version_code`). It contains no rendering, drawing or
+/// screen logic: that lives in application code (`lib/src/app.rs`),
+/// and the desktop window in its platform file
+/// (`desktop/window.rc`). Derived packaging files (Cargo.toml,
+/// Android manifest) are synchronized from here on each build/run.
 #[derive(Debug, Default)]
 struct ProjectConfig {
     platforms: Vec<Platform>,
@@ -925,15 +1292,16 @@ struct ProjectConfig {
     android_version_code: Option<String>,
 }
 
-/// Lee `kairux.toml` si existe (proyectos antiguos sin él: `None`, sin
-/// restricción ni sincronización). Parser mínimo, sin dependencias.
+/// Reads `kairux.toml` when present (older projects without it yield
+/// `None`, with no restriction or synchronization). Minimal parser,
+/// no dependencies.
 fn read_project_config(project: &Path) -> io::Result<Option<ProjectConfig>> {
     let path = project.join("kairux.toml");
     if !path.is_file() {
         return Ok(None);
     }
     let text = fs::read_to_string(&path)
-        .map_err(|error| invalid(format!("no se pudo leer {}: {error}", path.display())))?;
+        .map_err(|error| invalid(format!("Could not read {}: {error}", path.display())))?;
     let mut config = ProjectConfig::default();
     let mut section = String::new();
     let mut platforms_found = false;
@@ -958,7 +1326,7 @@ fn read_project_config(project: &Path) -> io::Result<Option<ProjectConfig>> {
             (_, "platforms") => {
                 let (Some(start), Some(end)) = (value.find('['), value.rfind(']')) else {
                     return Err(invalid(
-                        "kairux.toml: platforms debe ser una lista como [\"android\", \"linux\"]",
+                        "kairux.toml: platforms must be an array such as [\"android\", \"linux\"]",
                     ));
                 };
                 platforms_found = true;
@@ -967,7 +1335,7 @@ fn read_project_config(project: &Path) -> io::Result<Option<ProjectConfig>> {
                     if index % 2 == 1 && !token.is_empty() {
                         let parsed = Platform::parse(&OsString::from(token)).map_err(|_| {
                             invalid(format!(
-                                "kairux.toml: plataforma inválida '{token}' en platforms (válidas: android, linux, ios, windows, macos)"
+                                "kairux.toml: Invalid platform '{token}' in platforms (expected android, linux, ios, windows or macos)"
                             ))
                         })?;
                         if !config.platforms.contains(&parsed) {
@@ -988,7 +1356,7 @@ fn read_project_config(project: &Path) -> io::Result<Option<ProjectConfig>> {
     }
     if !platforms_found {
         return Err(invalid(
-            "kairux.toml no declara la clave platforms; añádela (p. ej. platforms = [\"android\", \"linux\"])",
+            "kairux.toml is missing the platforms key. For example, set platforms = [\"android\", \"linux\"]",
         ));
     }
     Ok(Some(config))
@@ -1021,12 +1389,13 @@ fn raw_value(raw: &str) -> String {
     raw.split('#').next().unwrap_or(raw).trim().to_string()
 }
 
+/// Reads a TOML basic-string value after `key`, decoding escapes
+/// exactly once (so a legacy `"C:\\Users\\sdk"` yields `C:\Users\sdk`
+/// and is re-encoded once when synchronized back).
 fn quoted_after_key(value: &str, key: &str) -> Option<String> {
     let start = value.find(key)?;
-    let rest = value[start..].split_once('=')?.1.trim();
-    let rest = rest.strip_prefix('"')?;
-    let slug = rest.split('"').next()?;
-    Some(slug.to_string())
+    let rest = value[start..].split_once('=')?.1;
+    toml_basic_string_token(rest)
 }
 
 fn require_platform_enabled(project: &Path, platform: Platform) -> io::Result<()> {
@@ -1037,20 +1406,20 @@ fn require_platform_enabled(project: &Path, platform: Platform) -> io::Result<()
         return Ok(());
     }
     let list = if config.platforms.is_empty() {
-        "ninguna".to_string()
+        "none".to_string()
     } else {
         format_platform_list(&config.platforms)
     };
     Err(invalid(format!(
-        "la plataforma {} no está habilitada en este proyecto (habilitadas en kairux.toml: {list}). Edita platforms = [...] en kairux.toml para habilitarla (y añade sus recursos si no existen en el proyecto)",
+        "Platform {} is not enabled for this project (enabled in kairux.toml: {list}). Add its platform files and list it in kairux.toml.",
         platform.as_str()
     )))
 }
 
-/// Deriva los ficheros de configuración desde `kairux.toml` antes de
-/// compilar: `Cargo.toml` (nombre, versión, binario y ruta de `kairux`)
-/// y, en Android, el manifiesto (paquete, `versionName`, etiqueta). El
-/// usuario solo edita `kairux.toml`; estos ficheros son derivados.
+/// Derives configuration files from `kairux.toml` before building:
+/// `Cargo.toml` (name, version, binary and the `kairux` dependency)
+/// and, on Android, the manifest (package, `versionName`, label). The
+/// developer edits only `kairux.toml`; these files are derived.
 fn sync_from_config(project: &Path, platform: Platform) -> io::Result<()> {
     let Some(config) = read_project_config(project)? else {
         return Ok(());
@@ -1059,28 +1428,28 @@ fn sync_from_config(project: &Path, platform: Platform) -> io::Result<()> {
         && !project_name_is_valid(name)
     {
         return Err(invalid(format!(
-            "kairux.toml: nombre de app inválido '{name}' en [app] name (minúsculas, números, guiones o guiones bajos)"
+            "kairux.toml: Invalid app name '{name}' in [app] name (use lowercase letters, digits, hyphens or underscores)"
         )));
     }
     if let Some(version) = &config.version
         && !app_version_is_valid(version)
     {
         return Err(invalid(format!(
-            "kairux.toml: versión inválida '{version}' en [app] version (usa X.Y.Z, p. ej. 0.0.0)"
+            "kairux.toml: Invalid version '{version}' in [app] version (use X.Y.Z, such as 0.0.0)"
         )));
     }
     if let Some(package) = &config.package
         && !package_id_is_valid(package)
     {
         return Err(invalid(format!(
-            "kairux.toml: paquete inválido '{package}' en [app] package (como com.ejemplo.mi_app)"
+            "kairux.toml: Invalid package ID '{package}' in [app] package (use a value such as com.example.my_app)"
         )));
     }
     if let Some(code) = &config.android_version_code
         && !matches!(code.parse::<u32>(), Ok(code) if code > 0)
     {
         return Err(invalid(format!(
-            "kairux.toml: version_code inválido '{code}' en [android] version_code (entero positivo, p. ej. 1)"
+            "kairux.toml: Invalid version_code '{code}' in [android] version_code (expected a positive integer)"
         )));
     }
     sync_cargo_toml(project, &config)?;
@@ -1096,7 +1465,7 @@ fn sync_cargo_toml(project: &Path, config: &ProjectConfig) -> io::Result<()> {
         return Ok(());
     }
     let original = fs::read_to_string(&path)
-        .map_err(|error| invalid(format!("no se pudo leer {}: {error}", path.display())))?;
+        .map_err(|error| invalid(format!("Could not read {}: {error}", path.display())))?;
     let mut section = String::new();
     let mut output: Vec<String> = Vec::new();
     for line in original.lines() {
@@ -1141,7 +1510,7 @@ fn sync_cargo_toml(project: &Path, config: &ProjectConfig) -> io::Result<()> {
     }
     if updated != original {
         fs::write(&path, updated)
-            .map_err(|error| invalid(format!("no se pudo escribir {}: {error}", path.display())))?;
+            .map_err(|error| invalid(format!("Could not write {}: {error}", path.display())))?;
     }
     Ok(())
 }
@@ -1172,7 +1541,7 @@ fn sync_android_manifest(project: &Path, config: &ProjectConfig) -> io::Result<(
         return Ok(());
     }
     let original = fs::read_to_string(&path)
-        .map_err(|error| invalid(format!("no se pudo leer {}: {error}", path.display())))?;
+        .map_err(|error| invalid(format!("Could not read {}: {error}", path.display())))?;
     let mut updated = original.clone();
     if let Some(package) = &config.package {
         updated = replace_xml_attr(&updated, "package", package);
@@ -1188,7 +1557,7 @@ fn sync_android_manifest(project: &Path, config: &ProjectConfig) -> io::Result<(
     }
     if updated != original {
         fs::write(&path, updated)
-            .map_err(|error| invalid(format!("no se pudo escribir {}: {error}", path.display())))?;
+            .map_err(|error| invalid(format!("Could not write {}: {error}", path.display())))?;
     }
     Ok(())
 }
@@ -1234,15 +1603,16 @@ fn validate_project(project: &Path, platform: Platform) -> io::Result<()> {
     for required in required {
         if !project.join(required).is_file() {
             return Err(invalid(format!(
-                "falta {required}. Ejecuta el comando desde la raíz de la app"
+                "Missing {required}. Run this command from the app root."
             )));
         }
     }
     Ok(())
 }
 
-/// Invoca `platforms/android/build.sh` en modo `project` (release, sin
-/// instalar) o `run` (debug + instalar/abrir) y propaga su código de salida.
+/// Invokes `platforms/android/build.sh` in `project` mode (release,
+/// without installing) or `run` mode (debug + install/open) and
+/// propagates its exit code.
 fn invoke_build(
     sdk: &Path,
     project: &Path,
@@ -1272,7 +1642,7 @@ fn set_backend_property(serial: &OsString, backend: &str) -> io::Result<()> {
         .status()?;
     if !status.success() {
         return Err(io::Error::other(format!(
-            "no se pudo fijar debug.kairux.backend={backend} en el teléfono"
+            "Could not set debug.kairux.backend={backend} on the device"
         )));
     }
     Ok(())
@@ -1333,20 +1703,23 @@ fn android_run(
             )
         })
         .filter(|package| package_id_is_valid(package))
-        .ok_or_else(|| invalid("no se pudo identificar el paquete Android"))?;
+        .ok_or_else(|| invalid("Could not determine the Android package ID"))?;
     let app = project.join("lib/src/app.rs");
     let mut applied = fs::read_to_string(&app)?;
-    let mut baseline = snapshot_sources(project, sdk);
+    let mut baseline = snapshot_sources(project, Some(sdk));
     let status = invoke_build(sdk, project, "run", Some(&serial))?;
     if status != ExitCode::SUCCESS {
         return Ok(status);
     }
-    println!(
-        "kairux run: guarda app.rs para actualizar las regiones de widgets. Ctrl+C para salir."
-    );
+    println!("kairux run: Save app.rs to update compatible widget regions. Press Ctrl+C to exit.");
     loop {
         let previous = baseline.clone();
-        wait_for_source_change_at(project, sdk, &mut baseline, Duration::from_millis(150));
+        wait_for_source_change_at(
+            project,
+            Some(sdk),
+            &mut baseline,
+            Duration::from_millis(150),
+        );
         let layouts = project.join("lib/src");
         for (path, stamp) in &baseline {
             if previous.get(path) == Some(stamp)
@@ -1365,17 +1738,14 @@ fn android_run(
                             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
                 })
             else {
-                eprintln!(
-                    "kairux run: nombre de región inválido en {}",
-                    path.display()
-                );
+                eprintln!("kairux run: Invalid region name in {}", path.display());
                 continue;
             };
             let result = fs::read_to_string(path).and_then(|source| {
                 send_live_patch(&serial, &package, &format!("layout\t{region}\n{source}"))
             });
             match result {
-                Ok(()) => println!("kairux run: región {region} actualizada en el proceso activo."),
+                Ok(()) => println!("kairux run: Updated region {region} in the running app."),
                 Err(error) => eprintln!("kairux run: {error}"),
             }
         }
@@ -1391,7 +1761,9 @@ fn android_run(
                 && !(path.parent() == Some(&layouts)
                     && path.extension().is_some_and(|ext| ext == "kui"))
         }) {
-            eprintln!("kairux run: cambio fuera de app.rs. Reinicia el comando para compilarlo.");
+            eprintln!(
+                "kairux run: Changed a file outside app.rs. Restart this command to rebuild."
+            );
             continue;
         }
         let current = fs::read_to_string(&app)?;
@@ -1418,7 +1790,7 @@ fn android_run(
             Ok(Some(patches)) => {
                 let result = patches.iter().try_for_each(|(region, source)| {
                     send_live_patch(&serial, &package, &format!("layout\t{region}\n{source}"))?;
-                    println!("kairux run: región {region} actualizada en el proceso activo.");
+                    println!("kairux run: Updated region {region} in the running app.");
                     Ok::<(), io::Error>(())
                 });
                 match result {
@@ -1435,14 +1807,14 @@ fn android_run(
         }
         let Some((before, after)) = live_text_change(&applied, &current) else {
             eprintln!(
-                "kairux run: edita una región recargable o un literal theme.text(\"…\"); otros cambios requieren compilar de nuevo."
+                "kairux run: Edit a reloadable region or a theme.text(\"…\") literal. Rebuild for other changes."
             );
             continue;
         };
         match send_live_patch(&serial, &package, &format!("{before}\t{after}")) {
             Ok(()) => {
                 applied = current;
-                println!("kairux run: texto actualizado en el proceso activo.");
+                println!("kairux run: Updated text in the running app.");
             }
             Err(error) => eprintln!("kairux run: {error}"),
         }
@@ -1492,14 +1864,12 @@ fn send_live_patch(serial: &OsString, package: &str, patch: &str) -> io::Result<
     let written = adb
         .stdin
         .take()
-        .expect("stdin de adb")
+        .expect("ADB stdin")
         .write_all(patch.as_bytes());
     let status = adb.wait()?;
     written?;
     if !status.success() {
-        return Err(io::Error::other(
-            "no se pudo enviar la actualización al teléfono",
-        ));
+        return Err(io::Error::other("Could not send the update to the device"));
     }
     for _ in 0..15 {
         std::thread::sleep(Duration::from_millis(120));
@@ -1525,7 +1895,7 @@ fn send_live_patch(serial: &OsString, package: &str, patch: &str) -> io::Result<
         }
     }
     Err(io::Error::other(
-        "el teléfono no confirmó la actualización de la vista",
+        "The device did not acknowledge the view update",
     ))
 }
 
@@ -1534,7 +1904,7 @@ fn require_desktop_host(platform: Platform) -> io::Result<()> {
         return Ok(());
     }
     Err(invalid(format!(
-        "build/run {} requiere ejecutarse en un host {} (este host es {}); la compilación cruzada de escritorio aún no está soportada. Usa la plataforma de este host o android.",
+        "build/run {} requires a {} host (current host: {}). Desktop cross-compilation is unavailable. Use the current platform or Android.",
         platform.as_str(),
         platform.as_str(),
         Platform::host_name()
@@ -1555,8 +1925,8 @@ fn cargo_build(project: &Path, release: bool) -> io::Result<ExitCode> {
         .map_or(ExitCode::FAILURE, ExitCode::from))
 }
 
-/// Nombre del binario de escritorio del proyecto: `[[bin]] name` si
-/// existe, si no el `name` del paquete, si no el nombre de la carpeta.
+/// Desktop binary name for the project: `[[bin]] name` when present,
+/// otherwise the package `name`, otherwise the folder name.
 fn desktop_binary_name(project: &Path) -> String {
     let manifest = fs::read_to_string(project.join("Cargo.toml")).unwrap_or_default();
     let (mut package, mut binary) = (None, None);
@@ -1605,7 +1975,7 @@ fn desktop_build(project: &Path, platform: Platform) -> io::Result<ExitCode> {
     let code = cargo_build(project, true)?;
     if code == ExitCode::SUCCESS {
         println!(
-            "kairux build {}: binario en {}",
+            "kairux build {}: binary at {}",
             platform.as_str(),
             desktop_binary_path(project, true).display()
         );
@@ -1623,7 +1993,6 @@ fn spawn_desktop_app(binary: &Path) -> io::Result<std::process::Child> {
 
 fn desktop_run(project: &Path, platform: Platform, once: bool) -> io::Result<ExitCode> {
     require_desktop_host(platform)?;
-    let sdk = sdk_root()?;
 
     if once {
         sync_from_config(project, platform)?;
@@ -1639,39 +2008,36 @@ fn desktop_run(project: &Path, platform: Platform, once: bool) -> io::Result<Exi
             .map_or(ExitCode::FAILURE, ExitCode::from));
     }
 
+    let sdk = watched_sdk_root()?;
     println!(
-        "kairux run {}: desarrollo con hot reload (debug). Ctrl+C para salir.",
+        "kairux run {}: development build with reload on save. Press Ctrl+C to exit.",
         platform.as_str()
     );
-    println!(
-        "kairux run: al guardar un cambio se recompila y reabre la app; cerrar la ventana sale."
-    );
-    let mut baseline = snapshot_sources(project, &sdk);
+    println!("kairux run: Saving a change rebuilds and reopens the app. Close its window to exit.");
+    let mut baseline = snapshot_sources(project, sdk.as_deref());
     loop {
         if let Err(error) = sync_from_config(project, platform) {
             eprintln!("kairux run: {error}");
-            wait_for_source_change(project, &sdk, &mut baseline);
+            wait_for_source_change(project, sdk.as_deref(), &mut baseline);
             continue;
         }
         match cargo_build(project, false) {
             Ok(ExitCode::SUCCESS) => {}
             Ok(_) => {
-                eprintln!(
-                    "kairux run: la compilación falló; corrige el error y guarda para reintentar."
-                );
-                wait_for_source_change(project, &sdk, &mut baseline);
+                eprintln!("kairux run: Build failed. Fix the error and save to retry.");
+                wait_for_source_change(project, sdk.as_deref(), &mut baseline);
                 continue;
             }
             Err(error) => {
-                eprintln!("kairux run: no se pudo ejecutar cargo: {error}");
-                wait_for_source_change(project, &sdk, &mut baseline);
+                eprintln!("kairux run: Could not run Cargo: {error}");
+                wait_for_source_change(project, sdk.as_deref(), &mut baseline);
                 continue;
             }
         }
         let binary = desktop_binary_path(project, false);
         let mut child = spawn_desktop_app(&binary)?;
-        // Mientras la app está abierta: salir si se cierra la ventana;
-        // recargar (matar + recompilar) si cambian las fuentes.
+        // While the app is open: exit when its window closes; reload
+        // (stop + rebuild) when sources change.
         loop {
             std::thread::sleep(Duration::from_secs(1));
             if let Some(status) = child.try_wait()? {
@@ -1680,14 +2046,14 @@ fn desktop_run(project: &Path, platform: Platform, once: bool) -> io::Result<Exi
                     .and_then(|code| u8::try_from(code).ok())
                     .map_or(ExitCode::FAILURE, ExitCode::from));
             }
-            if snapshot_sources(project, &sdk) == baseline {
+            if snapshot_sources(project, sdk.as_deref()) == baseline {
                 continue;
             }
             std::thread::sleep(Duration::from_millis(400));
-            let settled = snapshot_sources(project, &sdk);
+            let settled = snapshot_sources(project, sdk.as_deref());
             if settled != baseline {
                 baseline = settled;
-                println!("kairux run: cambio detectado, recargando (debug)...");
+                println!("kairux run: Source changed. Rebuilding the development app…");
                 let _ = child.kill();
                 let _ = child.wait();
                 break;
@@ -1696,15 +2062,15 @@ fn desktop_run(project: &Path, platform: Platform, once: bool) -> io::Result<Exi
     }
 }
 
-/// Espera (con debounce) hasta que las fuentes vigiladas cambien respecto
-/// a `baseline`, y deja la foto asentada como nueva base.
-fn wait_for_source_change(project: &Path, sdk: &Path, baseline: &mut SourceSnapshot) {
+/// Waits (with debounce) until watched sources differ from
+/// a `baseline`, and settles the new snapshot as the next baseline.
+fn wait_for_source_change(project: &Path, sdk: Option<&Path>, baseline: &mut SourceSnapshot) {
     wait_for_source_change_at(project, sdk, baseline, Duration::from_secs(1));
 }
 
 fn wait_for_source_change_at(
     project: &Path,
-    sdk: &Path,
+    sdk: Option<&Path>,
     baseline: &mut SourceSnapshot,
     interval: Duration,
 ) {
@@ -1722,26 +2088,28 @@ fn wait_for_source_change_at(
     }
 }
 
-/// Foto de las fuentes vigiladas: proyecto (`lib/`, `android/`,
-/// `Cargo.toml`) y framework (`lib/`, plataformas, `Cargo.toml`),
-/// ignorando cualquier directorio `target/` o `.git/`. Sin dependencias
-/// externas: polling por (tamaño, mtime); los árboles de este repo son
-/// pequeños y el coste por segundo es despreciable frente a una
-/// compilación.
+/// Snapshot of watched sources: project (`lib/`, `android/`,
+/// `Cargo.toml`) and framework (`lib/`, platforms, `Cargo.toml`),
+/// ignoring any `target/` or `.git/` directory. No external
+/// dependencies: polling by (size, mtime); this repository's trees are
+/// small, and the per-second cost is negligible next to a build.
 type SourceSnapshot = BTreeMap<PathBuf, (u64, SystemTime)>;
 
-fn snapshot_sources(project: &Path, sdk: &Path) -> SourceSnapshot {
+fn snapshot_sources(project: &Path, sdk: Option<&Path>) -> SourceSnapshot {
     let mut snapshot = SourceSnapshot::new();
-    for root in [
+    let mut roots = vec![
         project.join("lib"),
         project.join("android"),
         project.join("Cargo.toml"),
         project.join("kairux.toml"),
-        sdk.join("lib"),
-        sdk.join("platforms"),
-        sdk.join("Cargo.toml"),
-    ] {
-        collect_sources(&root, &mut snapshot);
+    ];
+    if let Some(sdk) = sdk {
+        roots.push(sdk.join("lib"));
+        roots.push(sdk.join("platforms"));
+        roots.push(sdk.join("Cargo.toml"));
+    }
+    for root in &roots {
+        collect_sources(root, &mut snapshot);
     }
     snapshot
 }
@@ -1770,24 +2138,40 @@ fn collect_sources(path: &Path, snapshot: &mut SourceSnapshot) {
 mod tests {
     use super::*;
 
-    #[cfg(unix)]
     #[test]
-    fn sdk_candidates_prefer_env_then_sibling_then_cache() {
-        let manifest = Path::new("/tmp/checkouts/kairux-cli");
-        let cache = Some(PathBuf::from("/cache/kairux"));
-        // KAIRUX_ROOT definido: es el único candidato (si falla, se avisa).
+    fn sdk_cache_root_is_keyed_by_the_canonical_revision() {
         assert_eq!(
-            sdk_candidates(manifest, Some(PathBuf::from("/opt/kairux")), cache.clone()),
-            vec![PathBuf::from("/opt/kairux")],
+            sdk_cache_root(Some(PathBuf::from("/data/kairux"))),
+            Some(PathBuf::from(format!("/data/kairux/kairux-{SDK_REV}"))),
         );
-        // Sin variable: hermano compilado, su padre y la caché de descarga.
+        assert_eq!(sdk_cache_root(None), None);
+    }
+
+    #[test]
+    fn toml_paths_are_serialized_once_without_windows_prefixes() {
+        // Extended-length drive path with a space: ordinary native path out.
         assert_eq!(
-            sdk_candidates(manifest, None, cache),
-            vec![
-                PathBuf::from("/tmp/checkouts/kairux"),
-                PathBuf::from("/tmp/checkouts"),
-                PathBuf::from("/cache/kairux"),
-            ],
+            toml_path_value(Path::new(r"\\?\C:\Users\A B\kairux")).unwrap(),
+            r#""C:\\Users\\A B\\kairux""#
+        );
+        // Extended-length UNC path keeps its UNC form.
+        assert_eq!(
+            toml_path_value(Path::new(r"\\?\UNC\server\share\kairux")).unwrap(),
+            r#""\\\\server\\share\\kairux""#
+        );
+        // Relative and POSIX paths are preserved (escaped once).
+        assert_eq!(
+            toml_path_value(Path::new("../kairux")).unwrap(),
+            "\"../kairux\""
+        );
+        assert_eq!(
+            toml_path_value(Path::new("/opt/my sdk/kairux")).unwrap(),
+            "\"/opt/my sdk/kairux\""
+        );
+        // Reading back decodes escapes exactly once.
+        assert_eq!(
+            quoted_after_key(r#"path = "C:\\Users\\A B\\kairux""#, "path").unwrap(),
+            r"C:\Users\A B\kairux"
         );
     }
 

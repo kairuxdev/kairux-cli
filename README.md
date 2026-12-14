@@ -15,6 +15,32 @@ layout is only for **developing** Kairux:
 ../kairux-web/      official website (Vue): docs and generator
 ```
 
+## Check the CLI version
+
+Run `kairux version` (or `kairux --version`) from any directory to
+print the installed CLI version, taken from the `kairux-cli` package
+manifest (current baseline: `0.0.2`). `kairux help <command>` and
+`kairux <command> --help` print per-command help.
+
+There is no automatic self-update command: update deliberately with
+Cargo, for example `cargo install --git
+https://github.com/kairuxdev/kairux-cli.git --locked --force`.
+Reinstalling the CLI never rewrites an existing application's pinned
+framework dependency.
+
+If an older framework tree installed a legacy `kairux` binary from
+package `kairux` (version `0.1.0`), remove only that legacy install
+first, then install the CLI package:
+
+```bash
+cargo uninstall kairux        # legacy framework-owned binary, if present
+cargo install --git https://github.com/kairuxdev/kairux-cli.git --locked
+kairux --version
+```
+
+This does not delete application projects, framework checkouts or
+user configuration.
+
 ## Installation
 
 Requirements: the Rust toolchain (via
@@ -36,9 +62,10 @@ cargo install --git https://github.com/kairuxdev/kairux-cli.git
 kairux --help
 ```
 
-That's all there is to install. The first time a command needs the
-library (`kairux new`, `build/run android`), the CLI downloads it on
-its own into its data cache (see "`KAIRUX_ROOT`" below): no cloning
+That's all there is to install. `kairux new` generates a portable
+dependency pinned to the exact framework revision; Android build/run
+downloads that revision's platform resources into a revision-specific
+data cache on first use (see "`KAIRUX_ROOT`" below): no cloning
 repos, no wiring paths by hand.
 
 ## Your first project, step by step
@@ -88,6 +115,12 @@ What it generates (full detail in the `kairux` README, "What
 platform `android/AndroidManifest.xml` + icon, or
 `desktop/window.rc`.
 
+### `kairux migrate [path]`
+
+Explicitly pins an existing application's framework dependency to the
+canonical `0.0.2` revision (see "Migrating projects" below). It never
+runs implicitly during build/run.
+
 ### `kairux build <platform>`
 
 Builds in release. On Android it leaves the signed APK at
@@ -121,23 +154,22 @@ without that key are not restricted.
 
 ## `KAIRUX_ROOT`
 
-Identifies the library checkout at runtime for the Android pipeline
-and source watching. `kairux new` generates a portable dependency
-using the exact framework revision for `0.0.2`; it uses a local path
-only when `KAIRUX_ROOT` is explicitly set. Search order at runtime:
+Identifies the framework checkout used at runtime for the Android
+pipeline and source watching. `kairux new` generates a portable
+dependency using the exact framework revision for `0.0.2`; it uses a
+local path only when `KAIRUX_ROOT` is explicitly set. Resolution:
 
-1. `$KAIRUX_ROOT`, if set (exclusive: if it is invalid, the CLI
-   reports it instead of downloading anything).
-2. The checkout baked in at compile time (the sibling-repo
-   development layout).
-3. The data cache (`~/.local/share/kairux/kairux` on Linux,
-   `~/Library/Application Support/kairux/kairux` on macOS,
-   `%LOCALAPPDATA%\kairux\kairux` on Windows).
-
-If none is found, the first command that needs it downloads it there
-(`git clone --depth 1` of the `kairux` repo): installing the binary
-is all it takes. Set `KAIRUX_ROOT` only to use your own checkout
-(e.g. the development layout) instead of the downloaded one.
+1. `$KAIRUX_ROOT`, if set (exclusive explicit local mode: if it is
+   invalid, the CLI reports it instead of downloading anything).
+2. Otherwise, the revision-specific resource cache for the canonical
+   framework revision (`kairux-<full revision>` under
+   `~/.local/share/kairux` on Linux,
+   `~/Library/Application Support/kairux` on macOS, or
+   `%LOCALAPPDATA%\kairux` on Windows). On first use the CLI clones
+   the framework repository there and checks out the exact revision,
+   verifying `HEAD`; platform resources therefore always match the
+   pinned library revision. Set `KAIRUX_ROOT` only to use your own
+   checkout (e.g. the development layout) instead of the cache.
 
 At compile time, the only library dependency is
 `kairux::live_layout` (live patching in `kairux run android`),
@@ -152,19 +184,27 @@ paths = ["/path/to/your/kairux"]
 
 ### Migrating projects generated before CLI `0.0.2`
 
-Older projects may contain an absolute `path` dependency pointing at
-the checkout used during generation. To make one portable without
-changing its app version:
+Older projects may contain an absolute `path` dependency (including a
+double-escaped Windows path) pointing at the checkout used during
+generation. Pin one explicitly from the application root:
 
-1. Replace the `kairux` entry in `Cargo.toml` with:
+```bash
+kairux migrate
+cargo check
+```
 
-   ```toml
-   kairux = { version = "0.0.2", git = "https://github.com/kairuxdev/kairux.git", rev = "b752fb280fab3b224c0e4d5d4df6532d5414070c" }
-   ```
-2. Make the matching `[packages] kairux` entry in `kairux.toml`
-   use the same Git dependency, or remove that entry if the file is
-   not used by the project.
-3. Run `cargo check` and commit the resulting `Cargo.lock`.
+`kairux migrate` rewrites only the `kairux` dependency entries in
+`Cargo.toml` and `kairux.toml` to:
+
+```toml
+kairux = { version = "0.0.2", git = "https://github.com/kairuxdev/kairux.git", rev = "d181655e1df65090bb816bd8904c239fb839eee3" }
+```
+
+It preserves application sources and the application version,
+validates the manifest with Cargo, restores the originals when
+validation fails, and leaves `Cargo.lock` to Cargo's normal workflow
+(run `cargo check` and commit the resulting lockfile). Manual edits
+are equivalent if you prefer them.
 
 Keep `KAIRUX_ROOT` and the `paths` override only for local framework
 development. Updating or reinstalling the CLI does not rewrite an
@@ -178,7 +218,7 @@ outside the repo, in `~/.config/kairux/`); you don't need to define
 
 ```bash
 cargo run -- --help     # full binary help
-cargo test              # 6 unit + 13 integration tests (tests/cli.rs)
+cargo test              # unit tests in src/main.rs + integration tests (tests/cli.rs)
 ```
 
 Repo structure:
