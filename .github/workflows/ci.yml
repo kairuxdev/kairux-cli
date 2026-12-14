@@ -31,9 +31,16 @@ jobs:
       - name: Clippy (warnings denied)
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test (locked)
+        shell: bash
         env:
           KAIRUX_RELEASE_TOML: ${{ github.workspace }}/framework-contract/release.toml
-        run: cargo test --locked
+        run: |
+          set +e
+          cargo test --locked 2>&1 | tee test.log
+          status=${PIPESTATUS[0]}
+          grep -E '^test .* FAILED$' test.log | sed 's/^/::error title=Failing CLI test::/' || true
+          tail -40 test.log | sed 's/^/::error title=CLI test log tail::/' || true
+          exit $status
       # Install exactly as a user would, with no local framework
       # override: this fails while the pinned framework revision is
       # not reachable from the public remote, by design.
