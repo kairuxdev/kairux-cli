@@ -14,6 +14,14 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v4
+      # Canonical release contract, checked out at the exact pinned
+      # framework revision so compatibility verification cannot
+      # silently become a no-op when no sibling checkout exists.
+      - uses: actions/checkout@v4
+        with:
+          repository: kairuxdev/kairux
+          ref: d181655e1df65090bb816bd8904c239fb839eee3
+          path: framework-contract
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
@@ -22,6 +30,8 @@ jobs:
       - name: Clippy (warnings denied)
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Test (locked)
+        env:
+          KAIRUX_RELEASE_TOML: ${{ github.workspace }}/framework-contract/release.toml
         run: cargo test --locked
       # Install exactly as a user would, with no local framework
       # override: this fails while the pinned framework revision is

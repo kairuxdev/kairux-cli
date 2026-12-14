@@ -657,6 +657,70 @@ fn desktop_build_and_run_once_delegate_to_cargo_on_this_host() {
 }
 
 #[test]
+fn release_contract_projection_matches_the_canonical_framework_contract() {
+    // The authoritative compatibility record is `release.toml` in the
+    // framework repository. CI always sets KAIRUX_RELEASE_TOML to a
+    // checkout of the pinned revision, so verification there can never
+    // silently become a no-op; standalone development compares against
+    // a sibling framework checkout when one is present.
+    let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let contract_path = match std::env::var_os("KAIRUX_RELEASE_TOML") {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            assert!(
+                path.is_file(),
+                "KAIRUX_RELEASE_TOML must point to an existing release.toml: {}",
+                path.display()
+            );
+            path
+        }
+        None => {
+            let sibling = manifest_dir
+                .parent()
+                .map(|parent| parent.join("kairux").join("release.toml"));
+            match sibling {
+                Some(path) if path.is_file() => path,
+                _ => return,
+            }
+        }
+    };
+    let contract = fs::read_to_string(&contract_path).unwrap();
+    let field = |name: &str| {
+        contract
+            .lines()
+            .find_map(|line| line.trim().strip_prefix(name))
+            .and_then(|rest| rest.trim().strip_prefix('='))
+            .map(|value| value.trim().trim_matches('"').to_string())
+            .unwrap_or_else(|| panic!("release.toml is missing {name}"))
+    };
+    let main_rs = fs::read_to_string(manifest_dir.join("src/main.rs")).unwrap();
+    let cargo_toml = fs::read_to_string(manifest_dir.join("Cargo.toml")).unwrap();
+    let (version, revision) = (field("framework_version"), field("framework_revision"));
+    assert!(
+        main_rs.contains(&format!("const SDK_VERSION: &str = \"{version}\"")),
+        "CLI SDK_VERSION diverges from release.toml"
+    );
+    assert!(
+        main_rs.contains(&format!("const SDK_REV: &str = \"{revision}\"")),
+        "CLI SDK_REV diverges from release.toml"
+    );
+    assert!(
+        main_rs.contains(&format!(
+            "const TEMPLATE_SCHEMA: u32 = {}",
+            field("template_schema")
+        )),
+        "CLI TEMPLATE_SCHEMA diverges from release.toml"
+    );
+    assert!(
+        cargo_toml.contains(&format!("rev = \"{revision}\""))
+            && cargo_toml.contains(&format!("version = \"{version}\"")),
+        "CLI Cargo.toml dependency diverges from release.toml"
+    );
+    assert_eq!(field("compatible_cli_version"), env!("CARGO_PKG_VERSION"));
+    assert_eq!(field("minimum_rust_version"), "1.88");
+}
+
+#[test]
 fn version_reports_the_installed_cli_without_a_project() {
     let projects = Projects::new();
     for command in ["version", "--version", "-V", "-v"] {
