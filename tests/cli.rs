@@ -146,6 +146,10 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     let manifest = fs::read_to_string(app.join("android/AndroidManifest.xml")).unwrap();
     assert!(manifest.contains("package=\"com.ejemplo.pulso\""));
     assert!(manifest.contains("android:icon=\"@drawable/ic_launcher\""));
+    assert!(
+        manifest.contains("android:launchMode=\"singleTask\""),
+        "{manifest}"
+    );
     let source = app.join("lib/src/app.rs");
     fs::write(&source, "cambios del usuario").unwrap();
     assert!(!projects.cli(&["new", "mi-app"]).status.success());
