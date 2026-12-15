@@ -9,8 +9,8 @@
         android:usesCleartextTraffic="false"
         android:hasCode="true" android:extractNativeLibs="false">
         <activity android:name="org.kairux.host.ImeActivity"
-            android:theme="@android:style/Theme.Material.Light.NoActionBar"
-            android:configChanges="orientation|screenSize|density|keyboardHidden|screenLayout|smallestScreenSize"
+            android:theme="@android:style/Theme.NoTitleBar"
+            android:configChanges="orientation|screenSize|density|keyboardHidden|screenLayout|smallestScreenSize|uiMode"
             android:launchMode="singleTask"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
