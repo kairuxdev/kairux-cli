@@ -123,7 +123,7 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     assert!(cargo.contains("version = \"0.0.0\""), "{cargo}");
     assert!(
         cargo.contains(
-            "kairux = { version = \"0.0.2\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"ea7d4dbebcbd9cb2c96eca26af38e57f28298a38\" }"
+            "kairux = { version = \"0.0.2\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"31c1440c10a6d43626f122920443e26a5c7390d2\" }"
         ),
         "{cargo}"
     );
@@ -146,7 +146,8 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
         assert!(manifest.contains(attr), "missing {attr} in {manifest}");
     }
     assert!(
-        app.join("android/res/xml/data_extraction_rules.xml").is_file(),
+        app.join("android/res/xml/data_extraction_rules.xml")
+            .is_file(),
         "generated project must ship data_extraction_rules.xml"
     );
     // Esqueleto de assets creado con el proyecto.
@@ -833,7 +834,7 @@ fn migrate_pins_a_legacy_project_without_touching_sources() {
     );
     let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
     assert!(
-        cargo.contains("rev = \"ea7d4dbebcbd9cb2c96eca26af38e57f28298a38\""),
+        cargo.contains("rev = \"31c1440c10a6d43626f122920443e26a5c7390d2\""),
         "{cargo}"
     );
     assert!(cargo.contains("version = \"0.0.2\""), "{cargo}");
@@ -845,7 +846,7 @@ fn migrate_pins_a_legacy_project_without_touching_sources() {
     );
     let config = fs::read_to_string(app.join("kairux.toml")).unwrap();
     assert!(
-        config.contains("rev = \"ea7d4dbebcbd9cb2c96eca26af38e57f28298a38\""),
+        config.contains("rev = \"31c1440c10a6d43626f122920443e26a5c7390d2\""),
         "{config}"
     );
 

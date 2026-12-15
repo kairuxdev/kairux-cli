@@ -218,7 +218,7 @@ cargo check
 `Cargo.toml` and `kairux.toml` to:
 
 ```toml
-kairux = { version = "0.0.2", git = "https://github.com/kairuxdev/kairux.git", rev = "ea7d4dbebcbd9cb2c96eca26af38e57f28298a38" }
+kairux = { version = "0.0.2", git = "https://github.com/kairuxdev/kairux.git", rev = "31c1440c10a6d43626f122920443e26a5c7390d2" }
 ```
 
 It preserves application sources and the application version,

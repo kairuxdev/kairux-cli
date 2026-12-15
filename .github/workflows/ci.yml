@@ -4,6 +4,9 @@ on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Test and install (${{ matrix.os }})
@@ -13,21 +16,22 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
-      - uses: actions/checkout@v4
-      # Canonical release contract, checked out at the first framework
-      # commit that contains release.toml (its framework_revision
-      # field pins the library tree), so compatibility verification
-      # cannot silently become a no-op when no sibling checkout exists.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      # Canonical release contract, checked out at the framework
+      # distribution-metadata commit whose release.toml records the
+      # pinned SDK revision, so compatibility verification cannot
+      # silently become a no-op when no sibling checkout exists.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: kairuxdev/kairux
-          ref: 68a1d6cdaf71ae9a830d73d7c1610d2234d4f871
+          ref: a8812903aa40bc2c71f98647ec5d23e59dd08bc2
           path: framework-contract
       - name: Install the X11 development library (Linux tests link it)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libx11-dev
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable branch
         with:
+          toolchain: "1.100.1"
           components: clippy, rustfmt
       - name: Format check
         run: cargo fmt --all -- --check

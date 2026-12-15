@@ -185,7 +185,7 @@ fn invalid(message: impl Into<String>) -> io::Error {
 // revision for reproducibility.
 const SDK_REPO_URL: &str = "https://github.com/kairuxdev/kairux.git";
 const SDK_VERSION: &str = "0.0.2";
-const SDK_REV: &str = "ea7d4dbebcbd9cb2c96eca26af38e57f28298a38";
+const SDK_REV: &str = "31c1440c10a6d43626f122920443e26a5c7390d2";
 const TEMPLATE_SCHEMA: u32 = 2;
 
 fn is_sdk_root(root: &Path) -> bool {
@@ -2272,9 +2272,14 @@ mod tests {
         git(&["init", "-q"]);
         git(&["add", "."]);
         git(&[
-            "-c", "user.email=cache-test@example.invalid",
-            "-c", "user.name=cache-test",
-            "commit", "-q", "-m", "init",
+            "-c",
+            "user.email=cache-test@example.invalid",
+            "-c",
+            "user.name=cache-test",
+            "commit",
+            "-q",
+            "-m",
+            "init",
         ]);
         dir
     }
@@ -2306,7 +2311,13 @@ mod tests {
         // Redirected hooks path: rejected.
         let dir = temp_cache_repo("hookspath");
         let status = Command::new("git")
-            .args(["-C", dir.to_str().unwrap(), "config", "core.hooksPath", "/tmp/hooks"])
+            .args([
+                "-C",
+                dir.to_str().unwrap(),
+                "config",
+                "core.hooksPath",
+                "/tmp/hooks",
+            ])
             .status()
             .unwrap();
         assert!(status.success());
