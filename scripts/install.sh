@@ -28,7 +28,12 @@ if [ "$os_key" = macos ]; then
 fi
 
 archive="kairux-${target}.tar.gz"
-if [ "$VERSION" = "latest" ]; then
+if [ -n "${KAIRUX_CLI_RELEASE_BASE:-}" ]; then
+  # Test/mirror override: base URL serving the same layout
+  # (<archive> and <archive>.sha256). Production default
+  # remains the GitHub Releases of kairux-cli.
+  base="${KAIRUX_CLI_RELEASE_BASE%/}"
+elif [ "$VERSION" = "latest" ]; then
   base="https://github.com/${REPO}/releases/latest/download"
 else
   base="https://github.com/${REPO}/releases/download/${VERSION}"
