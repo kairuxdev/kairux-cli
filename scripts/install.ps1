@@ -26,10 +26,36 @@ if ($Version -eq "latest") {
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("kairux-install-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmp | Out-Null
+function Get-Bounded {
+    param([string]$Url, [string]$Dest, [long]$MaxBytes)
+    $req = [System.Net.HttpWebRequest]::Create($Url)
+    $req.MaximumAutomaticRedirections = 5
+    $req.Timeout = 600000
+    $req.ReadWriteTimeout = 600000
+    $resp = $req.GetResponse()
+    $stream = $resp.GetResponseStream()
+    $fs = [System.IO.File]::Create($Dest)
+    $buf = New-Object byte[] 8192
+    $total = [long]0
+    try {
+        while (($n = $stream.Read($buf, 0, 8192)) -gt 0) {
+            $total += $n
+            if ($total -gt $MaxBytes) {
+                $fs.Close()
+                Remove-Item -LiteralPath $Dest -Force
+                throw "download exceeded $MaxBytes bytes; aborted"
+            }
+            $fs.Write($buf, 0, $n)
+        }
+    } finally {
+        $fs.Close(); $stream.Close(); $resp.Close()
+    }
+}
+
 try {
     Write-Host "Downloading $archive ($Version)..."
-    Invoke-WebRequest -Uri "$base/$archive" -OutFile (Join-Path $tmp $archive)
-    Invoke-WebRequest -Uri "$base/SHA256SUMS" -OutFile (Join-Path $tmp "SHA256SUMS") -ErrorAction SilentlyContinue
+    Get-Bounded -Url "$base/$archive" -Dest (Join-Path $tmp $archive) -MaxBytes 128MB
+    try { Get-Bounded -Url "$base/SHA256SUMS" -Dest (Join-Path $tmp "SHA256SUMS") -MaxBytes 1MB } catch { }
     $expected = $null
     $sums = Join-Path $tmp "SHA256SUMS"
     if (Test-Path $sums) {

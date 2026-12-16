@@ -191,6 +191,40 @@ pub fn probe_coherent_pair(
     }
 }
 
+/// Bounded native compile+link probe (KRA.3 §7): asks the
+/// resolved rustc to build a trivial program end-to-end in
+/// a fresh temp dir. This is the only honest evidence that
+/// the native linker environment works — executable or
+/// installer presence alone is not proof.
+pub fn link_probe(rustc_path: &Path) -> Result<String, String> {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let dir = std::env::temp_dir().join(format!("kairux-linkprobe-{}-{nanos}", std::process::id()));
+    let result = (|| -> Result<String, String> {
+        std::fs::create_dir_all(&dir).map_err(|e| format!("temp dir: {e}"))?;
+        let src = dir.join("probe.rs");
+        std::fs::write(&src, "fn main() {}\n").map_err(|e| format!("write probe: {e}"))?;
+        let exe = dir.join(if cfg!(windows) { "probe.exe" } else { "probe" });
+        let mut cmd = Command::new(rustc_path);
+        cmd.arg(&src).arg("-o").arg(&exe);
+        let (text, ok) = run_bounded(&mut cmd, Duration::from_secs(60))?;
+        if !ok {
+            return Err(format!(
+                "link probe failed: {}",
+                text.lines().next().unwrap_or("rustc exited non-zero")
+            ));
+        }
+        if !exe.is_file() {
+            return Err("link probe produced no executable".to_string());
+        }
+        Ok(text.lines().next().unwrap_or("linked").trim().to_string())
+    })();
+    let _ = std::fs::remove_dir_all(&dir);
+    result
+}
+
 /// Parses `rustc 1.88.0 (abc123 2025-01-01)` / `cargo 1.88.0`
 /// style output. Also accepts `1.88` (patch defaults 0).
 pub fn parse_version_tuple(text: &str) -> Option<(u32, u32, u32)> {

@@ -73,7 +73,21 @@ fn download_to(url: &str, dest: &Path, max_bytes: u64) -> Result<(), String> {
     // Windows 10+, so this is a belt-and-braces path).
     #[cfg(windows)]
     {
-        let script = format!("Invoke-WebRequest -Uri '{url}' -OutFile '{dest}' -UseBasicParsing");
+        // Bounded streaming (KRA.3 §9): byte cap enforced
+        // DURING transfer; oversized partials are deleted.
+        let dest_s = dest.display().to_string().replace('\'', "''");
+        let url_s = url.replace('\'', "''");
+        let script = format!(
+            "$req=[System.Net.HttpWebRequest]::Create('{url_s}'); \
+             $req.MaximumAutomaticRedirections=5; $req.Timeout=600000; $req.ReadWriteTimeout=600000; \
+             $resp=$req.GetResponse(); $stream=$resp.GetResponseStream(); \
+             $fs=[System.IO.File]::Create('{dest_s}'); \
+             $buf=New-Object byte[] 8192; $total=0; \
+             try {{ while (($n=$stream.Read($buf,0,8192)) -gt 0) {{ \
+               $total+=$n; \
+               if ($total -gt {max_bytes}) {{ $fs.Close(); Remove-Item -LiteralPath '{dest_s}' -Force; exit 3 }}; \
+               $fs.Write($buf,0,$n) }} }} finally {{ $fs.Close(); $stream.Close(); $resp.Close() }}"
+        );
         let ps = Command::new("powershell")
             .args(["-NoProfile", "-NonInteractive", "-Command", &script])
             .stdin(std::process::Stdio::null())

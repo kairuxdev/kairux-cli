@@ -292,80 +292,45 @@ pub fn classify(
     checks
 }
 
-/// Windows MSVC verification via the official `vswhere`
-/// locator (bounded, structured args, no shell). Presence
-/// of the VC x64 tools component is evidence of an
-/// installed Build Tools environment; PATH-only probes of
-/// `cl`/`link` are not proof (they are usually absent
-/// outside a Developer Command Prompt).
-fn windows_linker_check() -> Check {
-    let label = "Native linker (MSVC)".to_string();
-    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
-    for key in ["ProgramFiles(x86)", "ProgramFiles"] {
-        if let Some(root) = std::env::var_os(key) {
-            candidates.push(
-                std::path::PathBuf::from(root)
-                    .join("Microsoft Visual Studio")
-                    .join("Installer")
-                    .join("vswhere.exe"),
-            );
+/// Native-link verification (KRA.3 §7): runs the bounded
+/// compile+link probe with the resolved rustc. Presence of
+/// cc/vswhere is never reported as proof. The check is
+/// REQUIRED everywhere: doctor cannot claim full readiness
+/// while linking is unverified or failing.
+fn linker_check_from_probe(host: &HostEnv, rustc: &ToolProbe) -> Check {
+    let label = "Native linker".to_string();
+    let guidance = match host.os.as_str() {
+        "windows" => {
+            "install Visual Studio Build Tools with 'Desktop development with C++' plus the Windows SDK (Microsoft license terms apply; the CLI never installs these)"
         }
-    }
-    let Some(vswhere) = candidates.iter().find(|p| p.is_file()) else {
+        "macos" => "install the Xcode Command Line Tools (`xcode-select --install`)",
+        _ => {
+            "install a C compiler/linker (e.g. `sudo apt install build-essential` on Debian/Ubuntu)"
+        }
+    };
+    let Some(rustc_path) = &rustc.path else {
         return Check {
             id: "linker",
             label,
             status: CheckStatus::NotChecked,
             required: true,
-            detail: "could not verify MSVC tools (vswhere locator not found); install Visual Studio Build Tools with 'Desktop development with C++' and the Windows SDK, then re-run doctor"
-                .to_string(),
+            detail: format!("native linking not verified (rustc missing); {guidance}"),
         };
     };
-    let mut cmd = std::process::Command::new(vswhere);
-    cmd.args([
-        "-latest",
-        "-products",
-        "*",
-        "-requires",
-        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-        "-property",
-        "installationPath",
-    ]);
-    match crate::probe::run_bounded(&mut cmd, Duration::from_secs(15)) {
-        Ok((text, true)) if !text.trim().is_empty() => Check {
+    match crate::probe::link_probe(rustc_path) {
+        Ok(_) => Check {
             id: "linker",
             label,
             status: CheckStatus::Ready,
             required: true,
-            detail: format!(
-                "Visual Studio Build Tools at {} (VC x64 tools present)",
-                text.lines().next().unwrap_or("").trim()
-            ),
-        },
-        Ok((_, true)) => Check {
-            id: "linker",
-            label,
-            status: CheckStatus::Missing,
-            required: true,
-            detail: "Visual Studio Build Tools without the VC x64 tools component; install 'Desktop development with C++' plus the Windows SDK"
-                .to_string(),
-        },
-        Ok((text, false)) => Check {
-            id: "linker",
-            label,
-            status: CheckStatus::Broken,
-            required: true,
-            detail: format!(
-                "vswhere failed: {}",
-                text.lines().next().unwrap_or("").trim()
-            ),
+            detail: "resolved rustc compiled and linked a probe program".to_string(),
         },
         Err(reason) => Check {
             id: "linker",
             label,
             status: CheckStatus::Broken,
             required: true,
-            detail: reason,
+            detail: format!("native link probe failed: {reason}; {guidance}"),
         },
     }
 }
@@ -446,40 +411,11 @@ pub fn run_live(host: &HostEnv, cwd: &Path) -> DoctorReport {
             check.detail = format!("{} (via {})", check.detail, pair.source);
         }
     }
-    // Native linker: probed on Unix (cc); on Windows via
-    // the official vswhere locator (KRA.2 §12). A Windows
-    // host is NOT fully ready unless MSVC tools verify:
-    // the check is required there (honest incomplete
-    // readiness instead of a misleading Ready).
-    let linker_check = if host.os == "windows" {
-        windows_linker_check()
-    } else {
-        let cc = crate::probe::probe_tool("cc", &dirs, PROBE_TIMEOUT);
-        match &cc.status {
-            crate::probe::ProbeStatus::Ok => Check {
-                id: "linker",
-                label: "Native linker (cc)".to_string(),
-                status: CheckStatus::Ready,
-                required: false,
-                detail: cc.version.clone().unwrap_or_else(|| "cc".to_string()),
-            },
-            crate::probe::ProbeStatus::Missing => Check {
-                id: "linker",
-                label: "Native linker (cc)".to_string(),
-                status: CheckStatus::Missing,
-                required: false,
-                detail: "no C compiler found; desktop builds need one (e.g. `sudo apt install build-essential` on Debian/Ubuntu, `xcode-select --install` on macOS)"
-                    .to_string(),
-            },
-            crate::probe::ProbeStatus::Broken(reason) => Check {
-                id: "linker",
-                label: "Native linker (cc)".to_string(),
-                status: CheckStatus::Broken,
-                required: false,
-                detail: reason.clone(),
-            },
-        }
-    };
+    // Native linking (KRA.3 §7): verified by an actual
+    // bounded compile+link probe with the resolved rustc
+    // on every platform. Toolchain presence or installer
+    // detection (cc/vswhere) is never reported as proof.
+    let linker_check = linker_check_from_probe(host, &rustc);
     checks.push(linker_check);
     // Project toolchain override in the current directory.
     if let Ok(text) = std::fs::read_to_string(cwd.join("rust-toolchain.toml"))
@@ -598,6 +534,67 @@ mod tests {
         // Unsupported host.
         let checks = classify(None, &rustc, &cargo, &rustup, &git);
         assert_eq!(*status_of(&checks, "host"), CheckStatus::Unsupported);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn linker_probe_classifies_real_link_attempts() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir =
+            std::env::temp_dir().join(format!("kairux-linkprobe-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let host = HostEnv {
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            target: Some("x86_64-unknown-linux-gnu"),
+            cargo_home: dir.clone(),
+            rustup_home: dir.clone(),
+            path_var: Default::default(),
+        };
+        let write_tool = |name: &str, body: &str| {
+            let p = dir.join(name);
+            std::fs::write(&p, body).unwrap();
+            let mut perms = std::fs::metadata(&p).unwrap().permissions();
+            perms.set_mode(0o755);
+            std::fs::set_permissions(&p, perms).unwrap();
+            ToolProbe {
+                path: Some(p),
+                status: ProbeStatus::Ok,
+                version: Some("rustc 1.100.0".to_string()),
+                version_tuple: Some((1, 100, 0)),
+            }
+        };
+        // Fake rustc that "links" by creating the -o output.
+        let ok_rustc = write_tool(
+            "rustc-ok",
+            r##"#!/bin/sh
+out=''
+prev=''
+for a in "$@"; do
+  if [ "$prev" = '-o' ]; then out=$a; fi
+  prev=$a
+done
+printf 'fake-binary' > "$out"
+"##,
+        );
+        let check = linker_check_from_probe(&host, &ok_rustc);
+        assert_eq!(check.status, CheckStatus::Ready);
+        assert!(check.required);
+
+        // Fake rustc that fails to link.
+        let bad_rustc = write_tool(
+            "rustc-bad",
+            "#!/bin/sh\necho 'linker error: cannot find -lfoo' >&2\nexit 1\n",
+        );
+        let check = linker_check_from_probe(&host, &bad_rustc);
+        assert_eq!(check.status, CheckStatus::Broken);
+        assert!(check.detail.contains("build-essential"));
+
+        // No rustc: NotChecked but still required (never Ready).
+        let check = linker_check_from_probe(&host, &ToolProbe::missing());
+        assert_eq!(check.status, CheckStatus::NotChecked);
+        assert!(check.required);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
