@@ -9,6 +9,12 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+mod doctor;
+mod host;
+mod probe;
+mod setup;
+mod sha256;
+
 const HELP: &str = "\
 Kairux
 
@@ -20,6 +26,10 @@ Kairux
                                framework revision.
   kairux build <platform>      Build a release without installing it.
   kairux run <platform>        Run the app in development mode.
+  kairux doctor [--json] [--fix] [--platform <name>]
+                               Diagnose the Rust environment (read-only).
+  kairux setup [--yes] [--platform <name>]
+                               Install/repair the Rust toolchain.
 
 Platforms: android, linux, ios, windows, macos (alias: mac).
 
@@ -83,6 +93,36 @@ kairux version
 
 Prints the installed CLI package version (for example: kairux 0.0.2).";
 
+const HELP_DOCTOR: &str = "\
+kairux doctor
+
+  kairux doctor [--json] [--fix] [--platform <name>]
+
+Reports the host, Rust compiler, Cargo, rustup, git and
+platform prerequisites without changing anything. Exit code
+0 means the required Rust environment is ready; 1 means a
+required component is missing, incompatible or broken.
+--json prints a stable machine-readable report. --fix runs
+the same authorized setup used by `kairux setup` (Rust
+toolchain repair only; Android components are diagnosed,
+never auto-installed).";
+
+const HELP_SETUP: &str = "\
+kairux setup
+
+  kairux setup [--yes] [--platform <name>]
+
+Prepares the Rust development environment. When Rust is
+missing it downloads the official rustup installer for
+this host from static.rust-lang.org, verifies its SHA-256
+against the official checksum file, and installs the
+stable toolchain (minimal profile) user-wide. Nothing is
+installed without authorization: answer the prompt, or
+pass --yes for noninteractive use (CI). Existing working
+toolchains are never replaced. --platform android only
+reports Android SDK/NDK/JDK status with official install
+instructions (licenses are never accepted silently).";
+
 const HELP_MIGRATE: &str = "\
 kairux migrate
 
@@ -117,6 +157,8 @@ fn run(args: &[OsString]) -> io::Result<ExitCode> {
                 Some("run") => HELP_RUN,
                 Some("version" | "--version") => HELP_VERSION,
                 Some("migrate") => HELP_MIGRATE,
+                Some("doctor") => HELP_DOCTOR,
+                Some("setup") => HELP_SETUP,
                 Some("help" | "--help" | "-h") => HELP,
                 _ => {
                     return Err(invalid(format!(
@@ -148,6 +190,18 @@ fn run(args: &[OsString]) -> io::Result<ExitCode> {
         [command, topic] if command == "migrate" && is_help_topic(topic) => {
             println!("{HELP_MIGRATE}")
         }
+        [command, topic] if command == "doctor" && is_help_topic(topic) => {
+            println!("{HELP_DOCTOR}")
+        }
+        [command, topic] if command == "setup" && is_help_topic(topic) => {
+            println!("{HELP_SETUP}")
+        }
+        [command, rest @ ..] if command == "doctor" => {
+            return Ok(ExitCode::from(parse_doctor_args(rest)?));
+        }
+        [command, rest @ ..] if command == "setup" => {
+            return Ok(ExitCode::from(parse_setup_args(rest)?));
+        }
         [command] if command == "migrate" => return migrate_project(Path::new(".")),
         [command, path] if command == "migrate" => return migrate_project(Path::new(path)),
         [command] if command == "new" => {
@@ -155,7 +209,7 @@ fn run(args: &[OsString]) -> io::Result<ExitCode> {
         }
         [command, path, rest @ ..] if command == "new" => {
             let options = parse_new_args(rest)?;
-            new_project(Path::new(path), options)?;
+            return new_project(Path::new(path), options);
         }
         [command, platform] if command == "build" => {
             let platform = Platform::parse(platform)?;
@@ -173,6 +227,70 @@ fn run(args: &[OsString]) -> io::Result<ExitCode> {
 
 fn is_help_topic(value: &OsString) -> bool {
     value == "--help" || value == "-h" || value == "help"
+}
+
+fn parse_doctor_args(args: &[OsString]) -> io::Result<u8> {
+    let mut options = doctor::DoctorOptions {
+        json: false,
+        fix: false,
+        platform: None,
+    };
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.to_str() {
+            Some("--json") => options.json = true,
+            Some("--fix") => options.fix = true,
+            Some("--platform") => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| invalid("doctor --platform needs a value"))?;
+                options.platform = Some(
+                    value
+                        .to_str()
+                        .ok_or_else(|| invalid("doctor --platform value is not UTF-8"))?
+                        .to_string(),
+                );
+            }
+            _ => {
+                return Err(invalid(format!(
+                    "Unknown doctor argument{}\n\n{HELP_DOCTOR}",
+                    arg.to_string_lossy()
+                )));
+            }
+        }
+    }
+    Ok(doctor::command(options))
+}
+
+fn parse_setup_args(args: &[OsString]) -> io::Result<u8> {
+    let mut options = setup::SetupOptions {
+        yes: false,
+        platform: None,
+    };
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        match arg.to_str() {
+            Some("--yes") | Some("-y") => options.yes = true,
+            Some("--platform") => {
+                let value = iter
+                    .next()
+                    .ok_or_else(|| invalid("setup --platform needs a value"))?;
+                options.platform = Some(
+                    value
+                        .to_str()
+                        .ok_or_else(|| invalid("setup --platform value is not UTF-8"))?
+                        .to_string(),
+                );
+            }
+            _ => {
+                return Err(invalid(format!(
+                    "Unknown setup argument{}\n\n{HELP_SETUP}",
+                    arg.to_string_lossy()
+                )));
+            }
+        }
+    }
+    Ok(setup::run_setup(options))
 }
 
 fn invalid(message: impl Into<String>) -> io::Error {
@@ -630,8 +748,7 @@ fn interactive_new() -> io::Result<ExitCode> {
             description,
             app_version,
         },
-    )?;
-    Ok(ExitCode::SUCCESS)
+    )
 }
 
 /// Parses `kairux new` options: `--id <package-id>`,
@@ -857,7 +974,7 @@ fn strip_windows_extended_prefix(text: &str) -> String {
 /// downloading the pinned framework tree; full dependency resolution
 /// and template compilation are verified by `cargo check`.
 fn validate_project_manifest(project: &Path) -> io::Result<()> {
-    let output = Command::new("cargo")
+    let output = Command::new(probe::cargo_program())
         .args([
             "metadata",
             "--format-version",
@@ -886,7 +1003,16 @@ fn validate_project_manifest(project: &Path) -> io::Result<()> {
     )))
 }
 
-fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
+fn new_project(path: &Path, options: NewOptions) -> io::Result<ExitCode> {
+    // Environment preflight (KCLI.1 §23): cargo is needed
+    // to validate the manifest, git to fetch the pinned
+    // framework. Declining setup exits cleanly with code 3.
+    if let Err(code) = setup::preflight_cargo("new") {
+        return Ok(ExitCode::from(code));
+    }
+    if let Err(code) = setup::preflight_git("new") {
+        return Ok(ExitCode::from(code));
+    }
     let name = path.file_name().and_then(|part| part.to_str())
         .filter(|name| project_name_is_valid(name))
         .ok_or_else(|| invalid("Use a name such as my-app. Start with a lowercase ASCII letter and use only lowercase ASCII letters, digits, hyphens or underscores."))?;
@@ -1058,7 +1184,7 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<()> {
     }
     println!("  platforms: {}", format_platform_list(platforms));
     println!("  configuration: kairux.toml");
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn project_name_is_valid(name: &str) -> bool {
@@ -1094,6 +1220,9 @@ fn display_name(name: &str) -> String {
 /// `Cargo.lock` are left for the developer's normal Cargo workflow.
 /// Originals are restored if Cargo rejects the migrated manifest.
 fn migrate_project(project: &Path) -> io::Result<ExitCode> {
+    if let Err(code) = setup::preflight_cargo("migrate") {
+        return Ok(ExitCode::from(code));
+    }
     let cargo_path = project.join("Cargo.toml");
     if !cargo_path.is_file() {
         return Err(invalid(format!(
@@ -1283,6 +1412,9 @@ impl Platform {
 }
 
 fn build_platform(platform: Platform) -> io::Result<ExitCode> {
+    if let Err(code) = setup::preflight_cargo("build") {
+        return Ok(ExitCode::from(code));
+    }
     let project = env::current_dir()?;
     require_platform_enabled(&project, platform)?;
     validate_project(&project, platform)?;
@@ -1305,6 +1437,9 @@ fn run_platform(
     once: bool,
     backend: Option<String>,
 ) -> io::Result<ExitCode> {
+    if let Err(code) = setup::preflight_cargo("run") {
+        return Ok(ExitCode::from(code));
+    }
     let project = env::current_dir()?;
     require_platform_enabled(&project, platform)?;
     validate_project(&project, platform)?;
@@ -1736,6 +1871,13 @@ fn invoke_build(
         )
         .arg(mode)
         .current_dir(project);
+    // Process-local PATH augmentation (KCLI.1 §9): the
+    // Android build script invokes cargo internally.
+    let cargo_path = probe::cargo_program();
+    if let Some(bin) = cargo_path.parent().filter(|b| b.is_absolute()) {
+        let current = env::var_os("PATH").unwrap_or_default();
+        builder.env("PATH", probe::augmented_path(&current, Some(bin)));
+    }
     if let Some(serial) = serial {
         builder.arg(serial);
     }
@@ -2024,7 +2166,7 @@ fn require_desktop_host(platform: Platform) -> io::Result<()> {
 }
 
 fn cargo_build(project: &Path, release: bool) -> io::Result<ExitCode> {
-    let mut command = Command::new("cargo");
+    let mut command = Command::new(probe::cargo_program());
     command.arg("build");
     if release {
         command.arg("--release");
