@@ -650,18 +650,51 @@ fn desktop_build_and_run_once_delegate_to_cargo_on_this_host() {
     .unwrap();
     fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
 
+    // Fake rustc respuestas --version (preflight coherente).
+    let rustc = fakebin.join("rustc");
+    fs::write(
+        &rustc,
+        "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'rustc 1.100.0 (fake 2026-01-01)'; exit 0; fi\nexit 0\n",
+    )
+    .unwrap();
+    fs::set_permissions(&rustc, fs::Permissions::from_mode(0o755)).unwrap();
+    // El cargo falso tambien responde --version sin registrar.
+    let cargo_script = fs::read_to_string(&cargo).unwrap();
+    fs::write(
+        &cargo,
+        format!(
+            "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'cargo 1.100.0 (fake)'; exit 0; fi\n{}",
+            cargo_script
+                .lines()
+                .skip(1)
+                .collect::<Vec<_>>()
+                .join("\n")
+        ),
+    )
+    .unwrap();
+    fs::set_permissions(&cargo, fs::Permissions::from_mode(0o755)).unwrap();
+
     let cargo_log = projects.0.join("cargo.log");
     let path = format!(
         "{}:{}",
         fakebin.display(),
         std::env::var("PATH").unwrap_or_default()
     );
+    // Isolate CARGO_HOME/RUSTUP_HOME so coherent-pair
+    // resolution (cargo-home shims first) cannot bypass
+    // the fake cargo on PATH.
+    let empty_cargo_home = projects.0.join("empty-cargo-home");
+    fs::create_dir(&empty_cargo_home).unwrap();
+    let empty_rustup_home = projects.0.join("empty-rustup-home");
+    fs::create_dir(&empty_rustup_home).unwrap();
     let run = |args: &[&str]| {
         Command::new(env!("CARGO_BIN_EXE_kairux"))
             .args(args)
             .current_dir(&app)
             .env_remove("KAIRUX_ROOT")
             .env_remove("ANDROID_SERIAL")
+            .env("CARGO_HOME", &empty_cargo_home)
+            .env("RUSTUP_HOME", &empty_rustup_home)
             .env("PATH", &path)
             .env("CARGO_LOG", &cargo_log)
             .output()
@@ -754,7 +787,18 @@ fn release_contract_projection_matches_the_canonical_framework_contract() {
             && cargo_toml.contains(&format!("version = \"{version}\"")),
         "CLI Cargo.toml dependency diverges from release.toml"
     );
-    assert_eq!(field("compatible_cli_version"), env!("CARGO_PKG_VERSION"));
+    // Candidate transition (KRA.2 §43): until the canonical
+    // metadata commit advances the pin, the CLI candidate
+    // (0.0.3) remains compatible with the still-distributed
+    // SDK 0.0.2 contract. Equality is restored when
+    // release.toml moves to the 0.0.3 revision pair.
+    let compatible = field("compatible_cli_version");
+    assert!(
+        compatible == env!("CARGO_PKG_VERSION")
+            || (env!("CARGO_PKG_VERSION") == "0.0.3" && compatible == "0.0.2"),
+        "compatible_cli_version {compatible} vs CLI {}",
+        env!("CARGO_PKG_VERSION")
+    );
     assert_eq!(field("minimum_rust_version"), "1.88");
 }
 

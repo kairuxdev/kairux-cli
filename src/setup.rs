@@ -64,20 +64,12 @@ fn download_to(url: &str, dest: &Path, max_bytes: u64) -> Result<(), String> {
         }
         return Err(format!("curl failed for {url} (status {status})"));
     }
-    // 2) wget fallback.
-    let wget = Command::new("wget")
-        .args(["-q", "-O"])
-        .arg(dest)
-        .arg(url)
-        .stdin(std::process::Stdio::null())
-        .status();
-    if let Ok(status) = wget {
-        if status.success() {
-            return Ok(());
-        }
-        return Err(format!("wget failed for {url} (status {status})"));
-    }
-    // 3) Windows PowerShell fallback (curl ships with
+    // No wget path (KRA.2 F-05): wget cannot enforce the
+    // size bound during transfer on supported versions, so
+    // it could write an unbounded file before any check.
+    // curl (--max-filesize, enforced by the transfer) is
+    // required; Windows PowerShell is the fallback below.
+    // Windows PowerShell fallback (curl ships with
     // Windows 10+, so this is a belt-and-braces path).
     #[cfg(windows)]
     {
@@ -94,7 +86,7 @@ fn download_to(url: &str, dest: &Path, max_bytes: u64) -> Result<(), String> {
         }
     }
     Err(format!(
-        "no HTTPS downloader available (need curl or wget) for {url}"
+        "no HTTPS downloader available (need curl) for {url}"
     ))
 }
 
@@ -260,9 +252,16 @@ fn probe_dirs(host: &HostEnv) -> Vec<PathBuf> {
 }
 
 fn verify_ready(host: &HostEnv) -> bool {
-    let dirs = probe_dirs(host);
-    let rustc = probe::probe_tool("rustc", &dirs, Duration::from_secs(15));
-    let cargo = probe::probe_tool("cargo", &dirs, Duration::from_secs(15));
+    let sources: Vec<(&'static str, Vec<std::path::PathBuf>)> = vec![
+        ("cargo-home shims", host.cargo_bin_dirs()),
+        ("path", probe::path_dirs(&host.path_var)),
+    ];
+    let mut sources = sources;
+    for bin in host.rustup_toolchain_bins() {
+        sources.push(("toolchain", vec![bin]));
+    }
+    let pair = probe::probe_coherent_pair(&sources, Duration::from_secs(15));
+    let (rustc, cargo) = (pair.rustc, pair.cargo);
     if let Some(path) = &cargo.path {
         probe::set_cargo_program(path.clone());
     }
@@ -465,4 +464,33 @@ pub fn preflight_git(context: &str) -> Result<(), u8> {
         "Kairux {context} needs git to fetch the pinned framework. Install git with your system package manager, then retry."
     );
     Err(EXIT_DECLINED)
+}
+
+#[cfg(test)]
+mod download_policy_tests {
+    use super::*;
+
+    #[test]
+    fn non_https_urls_are_rejected() {
+        // file:// must never be fetched (proto restriction
+        // is enforced by curl flags; without curl the path
+        // errors instead of fetching). Either way: Err.
+        let dest = std::env::temp_dir().join(format!("kairux-dl-test-{}", std::process::id()));
+        let result = download_to("file:///etc/hostname", &dest, 1024);
+        assert!(result.is_err(), "file:// must be rejected: {result:?}");
+        let _ = std::fs::remove_file(&dest);
+    }
+
+    #[test]
+    fn installer_urls_are_official_https() {
+        assert_eq!(
+            installer_url("x86_64-unknown-linux-gnu"),
+            "https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init"
+        );
+        assert_eq!(
+            installer_url("aarch64-pc-windows-msvc"),
+            "https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe"
+        );
+        assert!(installer_sha_url("x86_64-apple-darwin").ends_with(".sha256"));
+    }
 }

@@ -292,6 +292,84 @@ pub fn classify(
     checks
 }
 
+/// Windows MSVC verification via the official `vswhere`
+/// locator (bounded, structured args, no shell). Presence
+/// of the VC x64 tools component is evidence of an
+/// installed Build Tools environment; PATH-only probes of
+/// `cl`/`link` are not proof (they are usually absent
+/// outside a Developer Command Prompt).
+fn windows_linker_check() -> Check {
+    let label = "Native linker (MSVC)".to_string();
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    for key in ["ProgramFiles(x86)", "ProgramFiles"] {
+        if let Some(root) = std::env::var_os(key) {
+            candidates.push(
+                std::path::PathBuf::from(root)
+                    .join("Microsoft Visual Studio")
+                    .join("Installer")
+                    .join("vswhere.exe"),
+            );
+        }
+    }
+    let Some(vswhere) = candidates.iter().find(|p| p.is_file()) else {
+        return Check {
+            id: "linker",
+            label,
+            status: CheckStatus::NotChecked,
+            required: true,
+            detail: "could not verify MSVC tools (vswhere locator not found); install Visual Studio Build Tools with 'Desktop development with C++' and the Windows SDK, then re-run doctor"
+                .to_string(),
+        };
+    };
+    let mut cmd = std::process::Command::new(vswhere);
+    cmd.args([
+        "-latest",
+        "-products",
+        "*",
+        "-requires",
+        "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+        "-property",
+        "installationPath",
+    ]);
+    match crate::probe::run_bounded(&mut cmd, Duration::from_secs(15)) {
+        Ok((text, true)) if !text.trim().is_empty() => Check {
+            id: "linker",
+            label,
+            status: CheckStatus::Ready,
+            required: true,
+            detail: format!(
+                "Visual Studio Build Tools at {} (VC x64 tools present)",
+                text.lines().next().unwrap_or("").trim()
+            ),
+        },
+        Ok((_, true)) => Check {
+            id: "linker",
+            label,
+            status: CheckStatus::Missing,
+            required: true,
+            detail: "Visual Studio Build Tools without the VC x64 tools component; install 'Desktop development with C++' plus the Windows SDK"
+                .to_string(),
+        },
+        Ok((text, false)) => Check {
+            id: "linker",
+            label,
+            status: CheckStatus::Broken,
+            required: true,
+            detail: format!(
+                "vswhere failed: {}",
+                text.lines().next().unwrap_or("").trim()
+            ),
+        },
+        Err(reason) => Check {
+            id: "linker",
+            label,
+            status: CheckStatus::Broken,
+            required: true,
+            detail: reason,
+        },
+    }
+}
+
 /// Probe timeout per tool (version commands are instant;
 /// a hang classifies Broken instead of blocking forever).
 pub const PROBE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -347,23 +425,34 @@ pub fn command(options: DoctorOptions) -> u8 {
 pub fn run_live(host: &HostEnv, cwd: &Path) -> DoctorReport {
     let mut dirs = crate::probe::path_dirs(&host.path_var);
     dirs.extend(host.cargo_bin_dirs());
-    let rustc = crate::probe::probe_tool("rustc", &dirs, PROBE_TIMEOUT);
-    let cargo = crate::probe::probe_tool("cargo", &dirs, PROBE_TIMEOUT);
+    // Coherent rustc+cargo resolution (KRA.2 F-06):
+    // rustup shims first (they honor project overrides),
+    // then PATH, then single-toolchain dirs; never mix
+    // installations silently.
+    let mut sources: Vec<(&'static str, Vec<std::path::PathBuf>)> = vec![
+        ("cargo-home shims", host.cargo_bin_dirs()),
+        ("path", crate::probe::path_dirs(&host.path_var)),
+    ];
+    for bin in host.rustup_toolchain_bins() {
+        sources.push(("toolchain", vec![bin]));
+    }
+    let pair = crate::probe::probe_coherent_pair(&sources, PROBE_TIMEOUT);
+    let (rustc, cargo) = (pair.rustc.clone(), pair.cargo.clone());
     let rustup = crate::probe::probe_tool("rustup", &dirs, PROBE_TIMEOUT);
     let git = crate::probe::probe_tool("git", &dirs, PROBE_TIMEOUT);
     let mut checks = classify(host.target, &rustc, &cargo, &rustup, &git);
-    // Native linker: probed on Unix (cc); on Windows the
-    // MSVC tools are not reliably probeable by bare name,
-    // so the check reports NotChecked with guidance (§19).
-    let linker_check = if host.os == "windows" {
-        Check {
-            id: "linker",
-            label: "Native linker (MSVC)".to_string(),
-            status: CheckStatus::NotChecked,
-            required: false,
-            detail: "verify Visual Studio Build Tools (Desktop development with C++) and the Windows SDK are installed; bare `link`/`cl` presence is not proof"
-                .to_string(),
+    for check in checks.iter_mut() {
+        if check.id == "rustc" || check.id == "cargo" {
+            check.detail = format!("{} (via {})", check.detail, pair.source);
         }
+    }
+    // Native linker: probed on Unix (cc); on Windows via
+    // the official vswhere locator (KRA.2 §12). A Windows
+    // host is NOT fully ready unless MSVC tools verify:
+    // the check is required there (honest incomplete
+    // readiness instead of a misleading Ready).
+    let linker_check = if host.os == "windows" {
+        windows_linker_check()
     } else {
         let cc = crate::probe::probe_tool("cc", &dirs, PROBE_TIMEOUT);
         match &cc.status {

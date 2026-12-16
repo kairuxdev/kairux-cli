@@ -285,6 +285,70 @@ mod tests {
     }
 
     #[test]
+    fn boundary_and_streaming_vectors() {
+        // Independent reference: Python hashlib (computed
+        // offline during KRA.2; pattern byte i = (i*37+11)&0xff).
+        let pattern =
+            |n: usize| -> Vec<u8> { (0..n).map(|i| ((i * 37 + 11) & 0xff) as u8).collect() };
+        for (n, expected) in [
+            (
+                55usize,
+                "2900465fcb533e05a158fd2b3be0e5e3b03740d83060aa3580e0d98a96bf2384",
+            ),
+            (
+                56,
+                "31454ff48ef36af2f08fd511bdc37d9d5855ac23e992e5ff5445cb6b7674a674",
+            ),
+            (
+                63,
+                "5f6401b96532c36de4e65beec0409b69b1d181864c8009b7a04f43e5d56350d1",
+            ),
+            (
+                64,
+                "94eb5de4943613fd048dc93393ab06877405faa39c11f53e9386083339833e7e",
+            ),
+            (
+                65,
+                "fc518669b6eb4b4dd91827ecacef86689c725bd5bab888fd3b26dbb196eec954",
+            ),
+            (
+                119,
+                "b0dc41b1a384e2f1203f0351b38fbeaafceef577ce1191d5bfc25da39f721eae",
+            ),
+            (
+                120,
+                "5df24dd802ac26132ce608dcb5f09841eef039ee0f152acf98d26d17fe4e88e6",
+            ),
+            (
+                1000,
+                "57799de80e3dd6e2ac4d40c41a150d1662f7f87d0d994776a2fdc37c39b0ea4e",
+            ),
+        ] {
+            let data = pattern(n);
+            assert_eq!(sha256_hex(&data), expected, "one-shot n={n}");
+            // Streaming in 7-byte chunks (odd boundaries).
+            let mut h = Sha256::new();
+            for chunk in data.chunks(7) {
+                h.update(chunk);
+            }
+            assert_eq!(to_hex(&h.finalize()), expected, "streamed n={n}");
+        }
+        // Deterministic pseudo-random 4096 bytes (LCG).
+        let mut state: u64 = 12345;
+        let mut data = Vec::with_capacity(4096);
+        for _ in 0..4096 {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            data.push((state >> 33) as u8);
+        }
+        assert_eq!(
+            sha256_hex(&data),
+            "fa2b9e7ae69ea77d58cba026918712b7b8c702909c8de576bf3d4c3c3e73580b"
+        );
+    }
+
+    #[test]
     fn parse_official_sha_file() {
         assert_eq!(
             parse_sha256_file(

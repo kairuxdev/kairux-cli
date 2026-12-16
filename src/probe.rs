@@ -154,6 +154,43 @@ pub fn probe_tool(name: &str, dirs: &[PathBuf], timeout: Duration) -> ToolProbe 
     }
 }
 
+/// Coherent rustc+cargo pair (KRA.2 F-06): both tools are
+/// resolved from the SAME source whenever possible, in
+/// priority order: rustup shims (CARGO_HOME/bin — these
+/// honor rust-toolchain.toml overrides), PATH, then a
+/// single toolchain bin directory. Independent per-tool
+/// resolution across unrelated installations (which could
+/// mix versions) is only a last-resort fallback and is
+/// labeled as such.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PairProbe {
+    pub rustc: ToolProbe,
+    pub cargo: ToolProbe,
+    pub source: &'static str,
+}
+
+pub fn probe_coherent_pair(
+    sources: &[(&'static str, Vec<PathBuf>)],
+    timeout: Duration,
+) -> PairProbe {
+    for (label, dirs) in sources {
+        if resolve_in_dirs("rustc", dirs).is_some() && resolve_in_dirs("cargo", dirs).is_some() {
+            return PairProbe {
+                rustc: probe_tool("rustc", dirs, timeout),
+                cargo: probe_tool("cargo", dirs, timeout),
+                source: label,
+            };
+        }
+    }
+    // Mixed fallback: resolve each tool independently.
+    let all: Vec<PathBuf> = sources.iter().flat_map(|(_, d)| d.clone()).collect();
+    PairProbe {
+        rustc: probe_tool("rustc", &all, timeout),
+        cargo: probe_tool("cargo", &all, timeout),
+        source: "mixed-fallback",
+    }
+}
+
 /// Parses `rustc 1.88.0 (abc123 2025-01-01)` / `cargo 1.88.0`
 /// style output. Also accepts `1.88` (patch defaults 0).
 pub fn parse_version_tuple(text: &str) -> Option<(u32, u32, u32)> {
@@ -277,6 +314,45 @@ mod tests {
             std::fs::set_permissions(&path, perms).unwrap();
         }
         path
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn coherent_pair_prefers_single_source() {
+        let base = std::env::temp_dir().join(format!("kairux-pair-test-{}", std::process::id()));
+        let (a, b, c) = (base.join("a"), base.join("b"), base.join("c"));
+        for d in [&a, &b, &c] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        // a: rustc only (old), b: cargo only (new), c: both coherent.
+        fake_tool(&a, "rustc", "#!/bin/sh\necho 'rustc 1.70.0'\n");
+        fake_tool(&b, "cargo", "#!/bin/sh\necho 'cargo 1.100.0'\n");
+        fake_tool(&c, "rustc", "#!/bin/sh\necho 'rustc 1.100.0'\n");
+        fake_tool(&c, "cargo", "#!/bin/sh\necho 'cargo 1.100.0'\n");
+        // PATH as one namespace resolves both (the user's
+        // PATH is their coherent intent, even if versions
+        // differ — doctor reports the incompatibility).
+        let pair = probe_coherent_pair(
+            &[
+                ("path", vec![a.clone(), b.clone()]),
+                ("toolchain:c", vec![c.clone()]),
+            ],
+            Duration::from_secs(2),
+        );
+        assert_eq!(pair.source, "path");
+        assert_eq!(pair.rustc.version_tuple, Some((1, 70, 0)));
+        let pair = probe_coherent_pair(
+            &[
+                ("path-a", vec![a.clone()]),
+                ("path-b", vec![b.clone()]),
+                ("toolchain:c", vec![c.clone()]),
+            ],
+            Duration::from_secs(2),
+        );
+        assert_eq!(pair.source, "toolchain:c");
+        assert_eq!(pair.rustc.version_tuple, Some((1, 100, 0)));
+        assert!(pair.rustc.compatible() && pair.cargo.version.is_some());
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[cfg(unix)]

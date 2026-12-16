@@ -1,6 +1,6 @@
 [package]
 name = "kairux-cli"
-version = "0.0.2"
+version = "0.0.3"
 edition = "2024"
 publish = false
 description = "Kairux project CLI (the `kairux` binary: new/build/run)"
