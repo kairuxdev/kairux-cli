@@ -54,6 +54,11 @@ jobs:
         with:
           toolchain: "1.100.1"
           targets: ${{ matrix.target }}
+      # The kairux lib links X11 on Linux (same prerequisite
+      # as the test CI); without it the release link fails.
+      - name: Install the X11 development library (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev
       - name: Build release binary
         run: cargo build --release --locked --target ${{ matrix.target }}
       - name: Smoke test (native targets only)
