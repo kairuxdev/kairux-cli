@@ -104,7 +104,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           find artifacts -type f | sort
-          gh release create "${GITHUB_REF_NAME}" artifacts/*/* \
+          gh release create "${GITHUB_REF_NAME}" artifacts/*/* --repo "${{ github.repository }}" \
             --title "Kairux 0.0.3 — Spatial Foundations & Developer Experience" \
             --prerelease \
             --notes "Precompiled kairux CLI 0.0.3 binaries (the CLI runs without Rust installed; afterwards run \`kairux setup --yes\` to install the Rust toolchain). Verify downloads with the accompanying .sha256 files. This release also adds \`kairux doctor\`/\`setup\` and pins framework SDK 0.0.3 (rev c9de31d588dc0225d4a612e4fde77f71dc500b10). Alpha maturity: APIs are not stable yet."
