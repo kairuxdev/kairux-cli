@@ -22,11 +22,12 @@ print the installed CLI version, taken from the `kairux-cli` package
 manifest (current baseline: `0.0.2`). `kairux help <command>` and
 `kairux <command> --help` print per-command help.
 
-There is no automatic self-update command: update deliberately with
-Cargo, for example `cargo install --git
-https://github.com/kairuxdev/kairux-cli.git --locked --force`.
-Reinstalling the CLI never rewrites an existing application's pinned
-framework dependency.
+There is no automatic self-update command: update deliberately —
+either re-run the bootstrap installer / download the new
+precompiled binary (Installation, Path A), or with Cargo:
+`cargo install --git https://github.com/kairuxdev/kairux-cli.git
+--locked --force`. Reinstalling the CLI never rewrites an existing
+application's pinned framework dependency.
 
 If an older framework tree installed a legacy `kairux` binary from
 package `kairux` (version `0.1.0`), remove only that legacy install
@@ -43,30 +44,98 @@ user configuration.
 
 ## Installation
 
-Requirements: the Rust toolchain (via
-[rustup](https://www.rustup.rs/)) and `git` on your PATH. The
-`kairux` binary lands in `~/.cargo/bin` (Linux/macOS) or
-`%USERPROFILE%\.cargo\bin` (Windows), already on your PATH if rustup
-set it up.
+You do **not** need Rust installed first. Two paths:
+
+### Path A — precompiled binary (no Rust required)
+
+Download the verified binary for your platform from
+[GitHub Releases](https://github.com/kairuxdev/kairux-cli/releases),
+or run the bootstrap installer (Linux/macOS):
 
 ```bash
-# Linux & macOS (terminal)
-cargo install --git https://github.com/kairuxdev/kairux-cli.git
+curl -fsSL https://raw.githubusercontent.com/kairuxdev/kairux-cli/main/scripts/install.sh | bash
+# specific version:
+curl -fsSL https://raw.githubusercontent.com/kairuxdev/kairux-cli/main/scripts/install.sh | bash -s -- v0.0.2
 ```
 
-```powershell
-# Windows (PowerShell): the same command
-cargo install --git https://github.com/kairuxdev/kairux-cli.git
+Windows (PowerShell; run from a checkout of this repo, or
+download `scripts/install.ps1` first):
 
-# Check it landed correctly (on any platform)
+```powershell
+.\scripts\install.ps1
+```
+
+Manual install: download `kairux-<target>.tar.gz` (`.zip`
+on Windows) plus its `.sha256`, verify the checksum, and
+copy the `kairux` binary (`kairux.exe` on Windows) to a
+directory on your PATH (the installer uses `~/.local/bin`
+by default; set `KAIRUX_INSTALL_DIR` to override).
+
+Then set up the Rust toolchain (see below):
+
+```bash
+kairux setup --yes   # or interactively: kairux setup
+kairux doctor        # verify everything is ready
+```
+
+### Path B — Cargo (Rust already installed)
+
+```bash
+cargo install --git https://github.com/kairuxdev/kairux-cli.git --locked
 kairux --help
 ```
 
-That's all there is to install. `kairux new` generates a portable
-dependency pinned to the exact framework revision; Android build/run
-downloads that revision's platform resources into a revision-specific
-data cache on first use (see "`KAIRUX_ROOT`" below): no cloning
-repos, no wiring paths by hand.
+Requires git on your PATH. The binary lands in
+`~/.cargo/bin` (Linux/macOS) or `%USERPROFILE%\.cargo\bin`
+(Windows).
+
+### Doctor and setup
+
+`kairux doctor` is read-only: it reports the host, rustc,
+cargo (required >= 1.88), rustup, git and the native
+linker, classified ready/missing/incompatible/broken/
+optional. `--json` prints a stable machine-readable
+report (exit 0 = ready, 1 = required component not ready).
+
+`kairux setup` installs the official Rust toolchain when
+it is missing: it downloads `rustup-init` for your host
+target from `static.rust-lang.org`, verifies its SHA-256
+against the official checksum file, and installs the
+stable toolchain (minimal profile) into your user
+`RUSTUP_HOME`/`CARGO_HOME`. Nothing is installed without
+authorization (prompt, or `--yes` for CI). Existing
+working toolchains are never replaced, and shell rc files
+are not modified. `kairux doctor --fix` runs the same
+repair. `kairux build/run/new/migrate` check the
+environment first and offer this setup when Rust is
+missing; declining exits cleanly with instructions.
+
+Platform requirements:
+
+- **Linux**: a C compiler/linker (`cc`), e.g.
+  `build-essential` on Debian/Ubuntu. No sudo is ever run
+  by the CLI; install prerequisites with your package
+  manager.
+- **Windows**: Visual Studio Build Tools ("Desktop
+  development with C++") for the MSVC linker + Windows
+  SDK. `doctor` reports this as not-auto-probed.
+- **macOS**: Xcode Command Line Tools (`xcode-select
+  --install`).
+- **Android** (`--platform android`): diagnostics only —
+  the CLI never accepts SDK licenses or installs SDK
+  components. Install the Android SDK/NDK and a JDK from
+  the official sources and set `ANDROID_HOME`,
+  `ANDROID_NDK_HOME`, `JAVA_HOME`.
+
+Offline: `setup` and first `new` need network access
+(official installer + pinned framework fetch); ordinary
+builds with a warm cache need none.
+
+`kairux new` generates a portable dependency pinned to
+the exact framework revision; Android build/run downloads
+that revision's platform resources into a revision-specific
+data cache on first use (see "`KAIRUX_ROOT`" below): no
+cloning repos, no wiring paths by hand.
 
 ## Your first project, step by step
 
