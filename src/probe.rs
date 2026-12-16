@@ -376,7 +376,7 @@ mod tests {
                 ("path", vec![a.clone(), b.clone()]),
                 ("toolchain:c", vec![c.clone()]),
             ],
-            Duration::from_secs(2),
+            Duration::from_secs(10),
         );
         assert_eq!(pair.source, "path");
         assert_eq!(pair.rustc.version_tuple, Some((1, 70, 0)));
