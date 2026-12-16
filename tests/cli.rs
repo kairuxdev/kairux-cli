@@ -123,12 +123,12 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     assert!(cargo.contains("version = \"0.0.0\""), "{cargo}");
     assert!(
         cargo.contains(
-            "kairux = { version = \"0.0.2\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"31c1440c10a6d43626f122920443e26a5c7390d2\" }"
+            "kairux = { version = \"0.0.3\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"70fa3ed9e208a863c2783fbf5740ce7f0df422e4\" }"
         ),
         "{cargo}"
     );
     assert!(
-        !cargo.contains("kairux = { version = \"0.0.2\", path ="),
+        !cargo.contains("kairux = { version = \"0.0.3\", path ="),
         "{cargo}"
     );
     let manifest = fs::read_to_string(app.join("android/AndroidManifest.xml")).unwrap();
@@ -178,7 +178,7 @@ fn new_uses_an_explicit_local_checkout_only_when_requested() {
     fs::create_dir_all(sdk.join("src")).unwrap();
     fs::write(
         sdk.join("Cargo.toml"),
-        "[package]\nname = \"kairux\"\nversion = \"0.0.2\"\nedition = \"2024\"\n",
+        "[package]\nname = \"kairux\"\nversion = \"0.0.3\"\nedition = \"2024\"\n",
     )
     .unwrap();
     fs::write(sdk.join("src/lib.rs"), "").unwrap();
@@ -196,7 +196,7 @@ fn new_uses_an_explicit_local_checkout_only_when_requested() {
         String::from_utf8_lossy(&output.stderr)
     );
     let cargo = fs::read_to_string(projects.0.join("local-app/Cargo.toml")).unwrap();
-    assert!(cargo.contains("version = \"0.0.2\""), "{cargo}");
+    assert!(cargo.contains("version = \"0.0.3\""), "{cargo}");
     assert!(cargo.contains("path ="), "{cargo}");
     assert!(!cargo.contains("git ="), "{cargo}");
 }
@@ -878,10 +878,10 @@ fn migrate_pins_a_legacy_project_without_touching_sources() {
     );
     let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
     assert!(
-        cargo.contains("rev = \"31c1440c10a6d43626f122920443e26a5c7390d2\""),
+        cargo.contains("rev = \"70fa3ed9e208a863c2783fbf5740ce7f0df422e4\""),
         "{cargo}"
     );
-    assert!(cargo.contains("version = \"0.0.2\""), "{cargo}");
+    assert!(cargo.contains("version = \"0.0.3\""), "{cargo}");
     assert!(!cargo.contains("C:"), "{cargo}");
     assert!(cargo.contains("version = \"1.2.3\""), "{cargo}");
     assert_eq!(
@@ -890,7 +890,7 @@ fn migrate_pins_a_legacy_project_without_touching_sources() {
     );
     let config = fs::read_to_string(app.join("kairux.toml")).unwrap();
     assert!(
-        config.contains("rev = \"31c1440c10a6d43626f122920443e26a5c7390d2\""),
+        config.contains("rev = \"70fa3ed9e208a863c2783fbf5740ce7f0df422e4\""),
         "{config}"
     );
 
