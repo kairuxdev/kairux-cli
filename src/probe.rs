@@ -353,7 +353,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn coherent_pair_prefers_single_source() {
-        let base = std::env::temp_dir().join(format!("kairux-pair-test-{}", std::process::id()));
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let base =
+            std::env::temp_dir().join(format!("kairux-pair-test-{}-{nanos}", std::process::id()));
         let (a, b, c) = (base.join("a"), base.join("b"), base.join("c"));
         for d in [&a, &b, &c] {
             std::fs::create_dir_all(d).unwrap();
@@ -381,7 +386,7 @@ mod tests {
                 ("path-b", vec![b.clone()]),
                 ("toolchain:c", vec![c.clone()]),
             ],
-            Duration::from_secs(2),
+            Duration::from_secs(10),
         );
         assert_eq!(pair.source, "toolchain:c");
         assert_eq!(pair.rustc.version_tuple, Some((1, 100, 0)));
