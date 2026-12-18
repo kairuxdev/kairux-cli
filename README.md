@@ -181,8 +181,9 @@ an existing project.
 What it generates (full detail in the `kairux` README, "What
 `kairux new` generates"): `kairux.toml`, `Cargo.toml`, `lib/main.rs`,
 `lib/src/app.rs` (from `templates/`), the `assets/` skeleton, and per
-platform `android/AndroidManifest.xml` + icon, or
-`desktop/window.rc`.
+platform `android/AndroidManifest.xml` + icon. Desktop
+windows need no configuration file: size and density are
+resolved by the native host (KCP.01H).
 
 ### `kairux migrate [path]`
 

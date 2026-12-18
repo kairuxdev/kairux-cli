@@ -15,12 +15,12 @@ impl App {
 
 impl Application for App {
     fn config(&self) -> std::io::Result<AppConfig> {
-        // Desktop window settings come from desktop/window.rc when enabled.
-        concat!(
-            "title = __TITLE__\ntheme = light\nfont = roboto\n",
-            __WINDOW_CONFIG__
-        )
-        .parse()
+        // Preference-only startup configuration (KCP.01H):
+        // no width/height/scale keys, so the native host
+        // resolves the actual surface size and effective
+        // density. Add explicit size/scale preferences here
+        // only when the application deliberately wants them.
+        "title = __TITLE__\ntheme = light\nfont = roboto\n".parse()
     }
 
     fn build(&self, theme: &MaterialTheme) -> View {

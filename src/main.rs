@@ -302,8 +302,8 @@ fn invalid(message: impl Into<String>) -> io::Error {
 // must match it, and the Cargo.toml dependency below pins the same
 // revision for reproducibility.
 const SDK_REPO_URL: &str = "https://github.com/kairuxdev/kairux.git";
-const SDK_VERSION: &str = "0.0.3";
-const SDK_REV: &str = "c9de31d588dc0225d4a612e4fde77f71dc500b10";
+const SDK_VERSION: &str = "0.0.4";
+const SDK_REV: &str = "7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e";
 const TEMPLATE_SCHEMA: u32 = 2;
 
 fn is_sdk_root(root: &Path) -> bool {
@@ -1031,13 +1031,6 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<ExitCode> {
     }
     let platforms = &options.platforms;
     let android_enabled = platforms.contains(&Platform::Android);
-    let desktop_enabled = platforms.iter().any(|platform| {
-        matches!(
-            platform,
-            Platform::Linux | Platform::Windows | Platform::Macos
-        )
-    });
-
     let title = display_name(name);
     let local_dependency = env::var_os("KAIRUX_ROOT").map(PathBuf::from);
     let dependency = match local_dependency {
@@ -1055,17 +1048,10 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<ExitCode> {
         .replace("__NAME__", name)
         .replace("__VERSION__", &options.app_version)
         .replace("__KAIRUX_DEPENDENCY__", &dependency);
-    // Application code owns rendering and window choice: with a desktop
-    // platform enabled, its settings live in desktop/window.rc (a platform
-    // file); without one, initial values live in the code itself.
-    let window_config = if desktop_enabled {
-        "include_str!(\"../../desktop/window.rc\")"
-    } else {
-        "\"width = 640\\nheight = 420\\nscale = 1\\n\""
-    };
-    let app = include_str!("../templates/app.rs")
-        .replace("__TITLE__", &title)
-        .replace("__WINDOW_CONFIG__", window_config);
+    // KCP.01H: generated applications carry preference-only
+    // configuration; no desktop platform file is generated.
+    // Native hosts resolve actual surface size and density.
+    let app = include_str!("../templates/app.rs").replace("__TITLE__", &title);
     let manifest = include_str!("../templates/AndroidManifest.xml")
         .replace("__ID__", id)
         .replace("__TITLE__", &title)
@@ -1123,9 +1109,8 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<ExitCode> {
     );
 
     // Only resources for enabled platforms are generated: drawing, logic
-    // and the initial title live in code (lib/src/app.rs); the desktop
-    // window has its platform file (desktop/window.rc, only when a desktop
-    // platform is enabled).
+    // and the initial title live in code (lib/src/app.rs). Desktop
+    // windows need no platform configuration file (KCP.01H).
     let mut files: Vec<(&str, String)> = vec![
         (".gitignore", "target/\n".to_string()),
         ("kairux.toml", project_config),
@@ -1140,13 +1125,6 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<ExitCode> {
         ("assets/images/.gitkeep", String::new()),
         ("assets/icons/.gitkeep", String::new()),
     ];
-    if desktop_enabled {
-        // Desktop window settings (platform file), included by app.rs.
-        files.push((
-            "desktop/window.rc",
-            "width = 640\nheight = 420\nscale = 1\n".to_string(),
-        ));
-    }
     if android_enabled {
         files.push(("android/AndroidManifest.xml", manifest));
         files.push((
@@ -1516,9 +1494,10 @@ fn parse_run_args(args: &[OsString]) -> io::Result<(Option<OsString>, bool, Opti
 /// Base project configuration (`kairux.toml`): project data
 /// (identity, platforms, packages, assets) and per-platform packaging
 /// (`[android] version_code`). It contains no rendering, drawing or
-/// screen logic: that lives in application code (`lib/src/app.rs`),
-/// and the desktop window in its platform file
-/// (`desktop/window.rc`). Derived packaging files (Cargo.toml,
+/// screen logic: that lives in application code (`lib/src/app.rs`).
+/// The desktop window itself is resolved by the native host
+/// from the actual surface (no platform window file, KCP.01H).
+/// Derived packaging files (Cargo.toml,
 /// Android manifest) are synchronized from here on each build/run.
 #[derive(Debug, Default)]
 struct ProjectConfig {

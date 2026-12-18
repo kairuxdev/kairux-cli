@@ -76,7 +76,6 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
         "lib/main.rs",
         "lib/src/app.rs",
         "android/res/drawable/ic_launcher.xml",
-        "desktop/window.rc",
     ] {
         assert!(app.join(file).is_file(), "falta {file}");
     }
@@ -85,10 +84,10 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     let app_rs = fs::read_to_string(app.join("lib/src/app.rs")).unwrap();
     assert!(!app_rs.contains("kairux.toml"), "{app_rs}");
     assert!(!app_rs.contains("toml_value"), "{app_rs}");
-    assert!(
-        app_rs.contains("include_str!(\"../../desktop/window.rc\")"),
-        "{app_rs}"
-    );
+    // KCP.01H: the generated scaffold carries no platform
+    // window file and no mandatory size/scale keys.
+    assert!(!app_rs.contains("desktop/window.rc"), "{app_rs}");
+    assert!(!app_rs.contains("width = 640"), "{app_rs}");
     let changed = app_rs.replace("\"Increment\"", "\"Add one\"");
     let patches = kairux::live_layout::scaffold_changes(&app_rs, &changed)
         .expect("generated scaffold should be parseable")
@@ -123,12 +122,12 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     assert!(cargo.contains("version = \"0.0.0\""), "{cargo}");
     assert!(
         cargo.contains(
-            "kairux = { version = \"0.0.3\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"c9de31d588dc0225d4a612e4fde77f71dc500b10\" }"
+            "kairux = { version = \"0.0.4\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e\" }"
         ),
         "{cargo}"
     );
     assert!(
-        !cargo.contains("kairux = { version = \"0.0.3\", path ="),
+        !cargo.contains("kairux = { version = \"0.0.4\", path ="),
         "{cargo}"
     );
     let manifest = fs::read_to_string(app.join("android/AndroidManifest.xml")).unwrap();
@@ -228,9 +227,10 @@ fn new_generates_only_the_enabled_platform_resources() {
     assert!(config.contains("platforms = [\"android\"]"), "{config}");
     assert!(config.contains("[android]"), "{config}");
     assert!(!config.contains("[desktop]"), "{config}");
-    // Sin escritorio, la ventana inicial va en el codigo (no window.rc).
+    // Sin escritorio tampoco hay window.rc (KCP.01H): la
+    // ventana inicial no se configura en el scaffold.
     let app_rs = fs::read_to_string(app.join("lib/src/app.rs")).unwrap();
-    assert!(app_rs.contains("width = 640"), "{app_rs}");
+    assert!(!app_rs.contains("width = 640"), "{app_rs}");
     assert!(
         !app_rs.contains("include_str!(\"../../desktop/window.rc\")"),
         "{app_rs}"
@@ -271,7 +271,7 @@ fn new_generates_only_the_enabled_platform_resources() {
         String::from_utf8_lossy(&result.stderr)
     );
     let app = projects.0.join("solo-linux");
-    assert!(app.join("desktop/window.rc").is_file());
+    assert!(!app.join("desktop/window.rc").exists());
     assert!(!app.join("android").exists());
     let config = fs::read_to_string(app.join("kairux.toml")).unwrap();
     assert!(config.contains("platforms = [\"linux\"]"), "{config}");
@@ -787,15 +787,11 @@ fn release_contract_projection_matches_the_canonical_framework_contract() {
             && cargo_toml.contains(&format!("version = \"{version}\"")),
         "CLI Cargo.toml dependency diverges from release.toml"
     );
-    // Candidate transition (KRA.2 §43): until the canonical
-    // metadata commit advances the pin, the CLI candidate
-    // (0.0.3) remains compatible with the still-distributed
-    // SDK 0.0.2 contract. Equality is restored when
-    // release.toml moves to the 0.0.3 revision pair.
+    // The canonical release.toml pair (KCP.01I, 0.0.4):
+    // CLI version equals compatible_cli_version exactly.
     let compatible = field("compatible_cli_version");
     assert!(
-        compatible == env!("CARGO_PKG_VERSION")
-            || (env!("CARGO_PKG_VERSION") == "0.0.3" && compatible == "0.0.2"),
+        compatible == env!("CARGO_PKG_VERSION"),
         "compatible_cli_version {compatible} vs CLI {}",
         env!("CARGO_PKG_VERSION")
     );
@@ -878,10 +874,10 @@ fn migrate_pins_a_legacy_project_without_touching_sources() {
     );
     let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
     assert!(
-        cargo.contains("rev = \"c9de31d588dc0225d4a612e4fde77f71dc500b10\""),
+        cargo.contains("rev = \"7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e\""),
         "{cargo}"
     );
-    assert!(cargo.contains("version = \"0.0.3\""), "{cargo}");
+    assert!(cargo.contains("version = \"0.0.4\""), "{cargo}");
     assert!(!cargo.contains("C:"), "{cargo}");
     assert!(cargo.contains("version = \"1.2.3\""), "{cargo}");
     assert_eq!(
@@ -890,7 +886,7 @@ fn migrate_pins_a_legacy_project_without_touching_sources() {
     );
     let config = fs::read_to_string(app.join("kairux.toml")).unwrap();
     assert!(
-        config.contains("rev = \"c9de31d588dc0225d4a612e4fde77f71dc500b10\""),
+        config.contains("rev = \"7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e\""),
         "{config}"
     );
 
