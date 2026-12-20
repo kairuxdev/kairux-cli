@@ -303,7 +303,7 @@ fn invalid(message: impl Into<String>) -> io::Error {
 // revision for reproducibility.
 const SDK_REPO_URL: &str = "https://github.com/kairuxdev/kairux.git";
 const SDK_VERSION: &str = "0.0.4";
-const SDK_REV: &str = "7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e";
+const SDK_REV: &str = "3a7b632b1e142910d5185a2a1440c730045d17ea";
 const TEMPLATE_SCHEMA: u32 = 2;
 
 fn is_sdk_root(root: &Path) -> bool {

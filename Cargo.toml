@@ -18,4 +18,4 @@ path = "src/main.rs"
 # existing application. For CLI development against a local checkout,
 # override it with `paths` in ~/.cargo/config.toml:
 #   paths = ["/path/to/your/kairux"]
-kairux = { git = "https://github.com/kairuxdev/kairux.git", rev = "7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e", version = "0.0.4" }
+kairux = { git = "https://github.com/kairuxdev/kairux.git", rev = "3a7b632b1e142910d5185a2a1440c730045d17ea", version = "0.0.4" }

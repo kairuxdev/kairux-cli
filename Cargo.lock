@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "kairux"
 version = "0.0.4"
-source = "git+https://github.com/kairuxdev/kairux.git?rev=7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e#7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e"
+source = "git+https://github.com/kairuxdev/kairux.git?rev=3a7b632b1e142910d5185a2a1440c730045d17ea#3a7b632b1e142910d5185a2a1440c730045d17ea"
 dependencies = [
  "kairux-macros",
 ]
@@ -20,4 +20,4 @@ dependencies = [
 [[package]]
 name = "kairux-macros"
 version = "0.0.4"
-source = "git+https://github.com/kairuxdev/kairux.git?rev=7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e#7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e"
+source = "git+https://github.com/kairuxdev/kairux.git?rev=3a7b632b1e142910d5185a2a1440c730045d17ea#3a7b632b1e142910d5185a2a1440c730045d17ea"

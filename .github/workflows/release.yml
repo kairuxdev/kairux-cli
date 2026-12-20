@@ -107,4 +107,4 @@ jobs:
           gh release create "${GITHUB_REF_NAME}" artifacts/*/* --repo "${{ github.repository }}" \
             --title "Kairux 0.0.4 — Native Surface Contract & Configuration Independence" \
             --prerelease \
-            --notes "Precompiled kairux CLI 0.0.4 binaries (the CLI runs without Rust installed; afterwards run \`kairux setup --yes\` to install the Rust toolchain). Verify downloads with the accompanying .sha256 files. This release also adds \`kairux doctor\`/\`setup\` and pins framework SDK 0.0.4 (rev 7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e). Alpha maturity: APIs are not stable yet."
+            --notes "Precompiled kairux CLI 0.0.4 binaries (the CLI runs without Rust installed; afterwards run \`kairux setup --yes\` to install the Rust toolchain). Verify downloads with the accompanying .sha256 files. This release also adds \`kairux doctor\`/\`setup\` and pins framework SDK 0.0.4 (rev 3a7b632b1e142910d5185a2a1440c730045d17ea). Alpha maturity: APIs are not stable yet."

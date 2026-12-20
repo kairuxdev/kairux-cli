@@ -122,7 +122,7 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     assert!(cargo.contains("version = \"0.0.0\""), "{cargo}");
     assert!(
         cargo.contains(
-            "kairux = { version = \"0.0.4\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e\" }"
+            "kairux = { version = \"0.0.4\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"3a7b632b1e142910d5185a2a1440c730045d17ea\" }"
         ),
         "{cargo}"
     );
@@ -874,7 +874,7 @@ fn migrate_pins_a_legacy_project_without_touching_sources() {
     );
     let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
     assert!(
-        cargo.contains("rev = \"7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e\""),
+        cargo.contains("rev = \"3a7b632b1e142910d5185a2a1440c730045d17ea\""),
         "{cargo}"
     );
     assert!(cargo.contains("version = \"0.0.4\""), "{cargo}");
@@ -886,7 +886,7 @@ fn migrate_pins_a_legacy_project_without_touching_sources() {
     );
     let config = fs::read_to_string(app.join("kairux.toml")).unwrap();
     assert!(
-        config.contains("rev = \"7bb5fe68cfad40b6e000c4a5ebc4f9b8891bdb5e\""),
+        config.contains("rev = \"3a7b632b1e142910d5185a2a1440c730045d17ea\""),
         "{config}"
     );
 
