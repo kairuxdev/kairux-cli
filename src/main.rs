@@ -302,8 +302,8 @@ fn invalid(message: impl Into<String>) -> io::Error {
 // must match it, and the Cargo.toml dependency below pins the same
 // revision for reproducibility.
 const SDK_REPO_URL: &str = "https://github.com/kairuxdev/kairux.git";
-const SDK_VERSION: &str = "0.0.4";
-const SDK_REV: &str = "3a7b632b1e142910d5185a2a1440c730045d17ea";
+const SDK_VERSION: &str = "0.0.5";
+const SDK_REV: &str = "fc5b7a79fa8b8e12b2bee28a6d829ff0c052e847";
 const TEMPLATE_SCHEMA: u32 = 2;
 
 fn is_sdk_root(root: &Path) -> bool {

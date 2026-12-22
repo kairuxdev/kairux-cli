@@ -24,7 +24,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           repository: kairuxdev/kairux
-          ref: 86610c3dde5ee23491aae812f9fd8589675d9927
+          ref: 60f8254443617a5f72e6030ebc8b320c2a193e68
           path: framework-contract
       - name: Install the X11 development library (Linux tests link it)
         if: runner.os == 'Linux'

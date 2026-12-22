@@ -122,12 +122,12 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     assert!(cargo.contains("version = \"0.0.0\""), "{cargo}");
     assert!(
         cargo.contains(
-            "kairux = { version = \"0.0.4\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"3a7b632b1e142910d5185a2a1440c730045d17ea\" }"
+            "kairux = { version = \"0.0.5\", git = \"https://github.com/kairuxdev/kairux.git\", rev = \"fc5b7a79fa8b8e12b2bee28a6d829ff0c052e847\" }"
         ),
         "{cargo}"
     );
     assert!(
-        !cargo.contains("kairux = { version = \"0.0.4\", path ="),
+        !cargo.contains("kairux = { version = \"0.0.5\", path ="),
         "{cargo}"
     );
     let manifest = fs::read_to_string(app.join("android/AndroidManifest.xml")).unwrap();
@@ -787,7 +787,7 @@ fn release_contract_projection_matches_the_canonical_framework_contract() {
             && cargo_toml.contains(&format!("version = \"{version}\"")),
         "CLI Cargo.toml dependency diverges from release.toml"
     );
-    // The canonical release.toml pair (KCP.01I, 0.0.4):
+    // The canonical release.toml pair (KCP.01I, 0.0.5):
     // CLI version equals compatible_cli_version exactly.
     let compatible = field("compatible_cli_version");
     assert!(
@@ -874,10 +874,10 @@ fn migrate_pins_a_legacy_project_without_touching_sources() {
     );
     let cargo = fs::read_to_string(app.join("Cargo.toml")).unwrap();
     assert!(
-        cargo.contains("rev = \"3a7b632b1e142910d5185a2a1440c730045d17ea\""),
+        cargo.contains("rev = \"fc5b7a79fa8b8e12b2bee28a6d829ff0c052e847\""),
         "{cargo}"
     );
-    assert!(cargo.contains("version = \"0.0.4\""), "{cargo}");
+    assert!(cargo.contains("version = \"0.0.5\""), "{cargo}");
     assert!(!cargo.contains("C:"), "{cargo}");
     assert!(cargo.contains("version = \"1.2.3\""), "{cargo}");
     assert_eq!(
@@ -886,7 +886,7 @@ fn migrate_pins_a_legacy_project_without_touching_sources() {
     );
     let config = fs::read_to_string(app.join("kairux.toml")).unwrap();
     assert!(
-        config.contains("rev = \"3a7b632b1e142910d5185a2a1440c730045d17ea\""),
+        config.contains("rev = \"fc5b7a79fa8b8e12b2bee28a6d829ff0c052e847\""),
         "{config}"
     );
 

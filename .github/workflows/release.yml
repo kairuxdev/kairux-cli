@@ -105,6 +105,6 @@ jobs:
         run: |
           find artifacts -type f | sort
           gh release create "${GITHUB_REF_NAME}" artifacts/*/* --repo "${{ github.repository }}" \
-            --title "Kairux 0.0.4 — Native Surface Contract & Configuration Independence" \
+            --title "Kairux 0.0.5 — Declarative Engine & Mathematical Foundations" \
             --prerelease \
-            --notes "Precompiled kairux CLI 0.0.4 binaries (the CLI runs without Rust installed; afterwards run \`kairux setup --yes\` to install the Rust toolchain). Verify downloads with the accompanying .sha256 files. This release also adds \`kairux doctor\`/\`setup\` and pins framework SDK 0.0.4 (rev 3a7b632b1e142910d5185a2a1440c730045d17ea). Alpha maturity: APIs are not stable yet."
+            --notes "Precompiled kairux CLI 0.0.5 binaries (the CLI runs without Rust installed; afterwards run \`kairux setup --yes\` to install the Rust toolchain). Verify downloads with the accompanying .sha256 files. This release also adds \`kairux doctor\`/\`setup\` and pins framework SDK 0.0.5 (rev fc5b7a79fa8b8e12b2bee28a6d829ff0c052e847). Alpha maturity: APIs are not stable yet."
