@@ -1,0 +1,5 @@
+# Startup configuration. Route builders, bindings and controllers live in lib/src/app.rs.
+title: "__TITLE__"
+theme: light
+font: roboto
+initial_route: /

@@ -1052,6 +1052,7 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<ExitCode> {
     // configuration; no desktop platform file is generated.
     // Native hosts resolve actual surface size and density.
     let app = include_str!("../templates/app.rs").replace("__TITLE__", &title);
+    let app_rc = include_str!("../templates/app.rc").replace("__TITLE__", &title);
     let manifest = include_str!("../templates/AndroidManifest.xml")
         .replace("__ID__", id)
         .replace("__TITLE__", &title)
@@ -1120,6 +1121,7 @@ fn new_project(path: &Path, options: NewOptions) -> io::Result<ExitCode> {
             include_str!("../templates/main.rs").to_string(),
         ),
         ("lib/src/app.rs", app),
+        ("app.rc", app_rc),
         // Asset skeleton declared in kairux.toml (fonts, images, icons/logo).
         ("assets/fonts/.gitkeep", String::new()),
         ("assets/images/.gitkeep", String::new()),
@@ -1831,7 +1833,7 @@ fn validate_project(project: &Path, platform: Platform) -> io::Result<()> {
 }
 
 /// Invokes `platforms/android/build.sh` in `project` mode (release,
-/// without installing) or `run` mode (debug + install/open) and
+/// without installing) or `run` mode (optimized development + install/open) and
 /// propagates its exit code.
 fn invoke_build(
     sdk: &Path,
@@ -2066,8 +2068,14 @@ fn live_text_change<'a>(before: &'a str, after: &'a str) -> Option<(&'a str, &'a
     if changed.next().is_some() {
         return None;
     }
-    let (old_prefix, old_rest) = old.split_once("theme.text(\"")?;
-    let (new_prefix, new_rest) = new.split_once("theme.text(\"")?;
+    // Both the legacy `theme.text("…")` form and the context form
+    // `ctx.theme().text("…")` carry a reloadable literal.
+    fn split_theme_text(line: &str) -> Option<(&str, &str)> {
+        line.split_once("theme.text(\"")
+            .or_else(|| line.split_once("theme().text(\""))
+    }
+    let (old_prefix, old_rest) = split_theme_text(old)?;
+    let (new_prefix, new_rest) = split_theme_text(new)?;
     let (old_text, old_suffix) = old_rest.split_once("\")")?;
     let (new_text, new_suffix) = new_rest.split_once("\")")?;
     let plain = |text: &str| {
@@ -2149,6 +2157,14 @@ fn cargo_build(project: &Path, release: bool) -> io::Result<ExitCode> {
     command.arg("build");
     if release {
         command.arg("--release");
+    } else {
+        // Keep development assertions and hot reload, but avoid the
+        // unoptimized opt-level=0 runtime used by Cargo's default dev
+        // profile. This substantially narrows the run/package gap.
+        let dev_opt_level = env::var("KAIRUX_DEV_OPT_LEVEL").unwrap_or_else(|_| "2".into());
+        command
+            .env("CARGO_PROFILE_DEV_OPT_LEVEL", dev_opt_level)
+            .env("CARGO_PROFILE_DEV_DEBUG_ASSERTIONS", "true");
     }
     command.current_dir(project);
     let status = command.status()?;
@@ -2243,7 +2259,7 @@ fn desktop_run(project: &Path, platform: Platform, once: bool) -> io::Result<Exi
 
     let sdk = watched_sdk_root()?;
     println!(
-        "kairux run {}: development build with reload on save. Press Ctrl+C to exit.",
+        "kairux run {}: optimized development build with reload on save. Press Ctrl+C to exit.",
         platform.as_str()
     );
     println!("kairux run: Saving a change rebuilds and reopens the app. Close its window to exit.");

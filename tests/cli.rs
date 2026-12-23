@@ -75,6 +75,7 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
         "kairux.toml",
         "lib/main.rs",
         "lib/src/app.rs",
+        "app.rc",
         "android/res/drawable/ic_launcher.xml",
     ] {
         assert!(app.join(file).is_file(), "falta {file}");
@@ -88,12 +89,14 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     // window file and no mandatory size/scale keys.
     assert!(!app_rs.contains("desktop/window.rc"), "{app_rs}");
     assert!(!app_rs.contains("width = 640"), "{app_rs}");
-    let changed = app_rs.replace("\"Increment\"", "\"Add one\"");
-    let patches = kairux::live_layout::scaffold_changes(&app_rs, &changed)
-        .expect("generated scaffold should be parseable")
-        .expect("button label change should produce a patch");
-    assert!(patches.iter().any(|(_, patch)| patch.contains("Add one")));
-
+    // Declarative routing scaffold: pages, per-page binding and the
+    // startup route live in app.rc (parsed in App::new).
+    assert!(app_rs.contains("RouterHost::new(Self::pages()"), "{app_rs}");
+    assert!(app_rs.contains("GetPage::new(\"/settings\""), "{app_rs}");
+    assert!(app_rs.contains("SettingsBinding"), "{app_rs}");
+    assert!(app_rs.contains("bind_button"), "{app_rs}");
+    let app_rc = fs::read_to_string(app.join("app.rc")).unwrap();
+    assert!(app_rc.contains("initial_route: /"), "{app_rc}");
     // La configuración base imprime nombre, identificador y plataformas, y
     // queda registrada en kairux.toml desde el principio.
     let stdout = String::from_utf8_lossy(&result.stdout);
@@ -538,7 +541,8 @@ fn run_without_once_sends_text_updates_without_rebuilding() {
 
     let source = app.join("lib/src/app.rs");
     let mut content = fs::read_to_string(&source).unwrap();
-    let start = content.rfind("theme.text(\"").unwrap() + "theme.text(\"".len();
+    let marker = ".text(\"";
+    let start = content.rfind(marker).unwrap() + marker.len();
     let end = start + content[start..].find("\")").unwrap();
     let expected = format!("{}\tTexto actualizado", &content[start..end]);
     content.replace_range(start..end, "Texto actualizado");
@@ -641,7 +645,7 @@ fn desktop_build_and_run_once_delegate_to_cargo_on_this_host() {
     let cargo = fakebin.join("cargo");
     fs::write(
         &cargo,
-        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CARGO_LOG\"\n\
+        "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$CARGO_LOG\"\nprintf 'opt=%s\\n' \"${CARGO_PROFILE_DEV_OPT_LEVEL:-unset}\" >> \"$CARGO_LOG\"\n\
          mkdir -p target/debug target/release\n\
          printf '#!/bin/sh\\necho app-ejecutada\\n' > target/debug/mi-app\n\
          printf '#!/bin/sh\\necho app-ejecutada\\n' > target/release/mi-app\n\
@@ -725,6 +729,7 @@ fn desktop_build_and_run_once_delegate_to_cargo_on_this_host() {
     );
     let log = fs::read_to_string(&cargo_log).unwrap();
     assert!(log.lines().any(|line| line == "build"), "{log}");
+    assert!(log.lines().any(|line| line == "opt=2"), "{log}");
 }
 
 #[test]

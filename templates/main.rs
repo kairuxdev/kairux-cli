@@ -1,6 +1,7 @@
 #[path = "src/app.rs"]
 mod app;
 
-fn main() -> std::io::Result<()> {
-    kairux::run_app(app::App::new())
+#[tokio::main]
+async fn main() -> Result<(), kairux::AppError> {
+    kairux::run_async(app::App::new()).await
 }

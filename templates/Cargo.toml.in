@@ -10,3 +10,4 @@ path = "lib/main.rs"
 
 [dependencies]
 __KAIRUX_DEPENDENCY__
+tokio = { version = "1", features = ["full"] }

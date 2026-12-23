@@ -201,7 +201,7 @@ and the Android manifest from `kairux.toml`: edit only that file.
 
 ### `kairux run <platform> [--serial <serial>] [--once]`
 
-Builds in debug and runs, with hot reload on save.
+Builds with the optimized development profile (`opt-level=2`, development assertions retained) and runs, with hot reload on save. Set `KAIRUX_DEV_OPT_LEVEL=1` for faster builds or `3` for a closer-to-release performance comparison. `build` remains the fully optimized release artifact.
 
 | Option | What it does |
 |---|---|
