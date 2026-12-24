@@ -95,7 +95,7 @@ impl App {
     }
 
     fn root(&self, ctx: &mut BuildContext) -> View {
-        RouterHost::new(Self::pages(), self.config.initial_route())
+        RouterHost::new(Self::pages(), "/")
             .key(ctx.local_key("app-router"))
             .build_with_context(ctx)
     }

@@ -90,13 +90,13 @@ fn new_writes_app_identity_and_never_overwrites_an_existing_project() {
     assert!(!app_rs.contains("desktop/window.rc"), "{app_rs}");
     assert!(!app_rs.contains("width = 640"), "{app_rs}");
     // Declarative routing scaffold: pages, per-page binding and the
-    // startup route live in app.rc (parsed in App::new).
+    // startup route.
     assert!(app_rs.contains("RouterHost::new(Self::pages()"), "{app_rs}");
     assert!(app_rs.contains("GetPage::new(\"/settings\""), "{app_rs}");
     assert!(app_rs.contains("SettingsBinding"), "{app_rs}");
     assert!(app_rs.contains("bind_button"), "{app_rs}");
     let app_rc = fs::read_to_string(app.join("app.rc")).unwrap();
-    assert!(app_rc.contains("initial_route: /"), "{app_rc}");
+    assert!(app_rc.contains("title: \"Mi App\""), "{app_rc}");
     // La configuración base imprime nombre, identificador y plataformas, y
     // queda registrada en kairux.toml desde el principio.
     let stdout = String::from_utf8_lossy(&result.stdout);
@@ -906,5 +906,50 @@ fn migrate_pins_a_legacy_project_without_touching_sources() {
         String::from_utf8_lossy(&again.stdout).contains("already pinned"),
         "{}",
         String::from_utf8_lossy(&again.stdout)
+    );
+}
+
+/// The templates are plain text to this crate, so only a real build
+/// shows that they match the framework revision that projects pin.
+/// It needs no network: this crate depends on the same revision.
+#[test]
+fn a_new_project_builds_and_runs_against_the_pinned_framework() {
+    let projects = Projects::new();
+    let created = projects.cli(&["new", "mi-app", "--id", "com.ejemplo.pulso"]);
+    assert!(created.status.success());
+    let app = projects.0.join("mi-app");
+    let main = app.join("lib/main.rs");
+    let generated = fs::read_to_string(&main).unwrap();
+    let smoke = r#"
+#[test]
+fn it_starts_and_counts() {
+    use kairux::{Application, Runtime, widgets::SemanticsAction};
+    let app = app::App::new();
+    let mut runtime = Runtime::new(app.config().unwrap(), app).unwrap();
+    let find = |runtime: &Runtime<app::App>, label: &str| {
+        let nodes = runtime.semantics_tree();
+        nodes.iter().find(|n| n.label.as_deref() == Some(label)).map(|n| n.id)
+    };
+    runtime.render().unwrap();
+    assert!(find(&runtime, "Clicks: 0").is_some());
+    let button = find(&runtime, "Increment").unwrap();
+    runtime.perform_semantics_action(button, SemanticsAction::Activate);
+    runtime.flush().unwrap();
+    runtime.render().unwrap();
+    assert!(find(&runtime, "Clicks: 1").is_some());
+}
+"#;
+    fs::write(&main, generated + smoke).unwrap();
+    let result = Command::new(env!("CARGO"))
+        .args(["test", "--offline"])
+        .current_dir(&app)
+        .env("CARGO_TARGET_DIR", env!("CARGO_TARGET_TMPDIR"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&result.stdout),
+        String::from_utf8_lossy(&result.stderr)
     );
 }
